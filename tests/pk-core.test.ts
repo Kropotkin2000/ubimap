@@ -23,6 +23,8 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
   };
   const runs = dataset ? combinations.map((x) => ({ ...x, ...run({ framework: 'pk', ...x }) })) : [];
   const near = (x: number, y: number, tolerance = 1e-6) => Math.abs(x - y) <= tolerance * Math.max(1, Math.abs(y));
+  /** Apart by no more than an amount, where `near` allows a share. */
+  const within = (x: number, y: number, most: number) => Math.abs(x - y) <= most;
   const revenue = (r: { revenue: object }) => Object.values(r.revenue).reduce((s: number, x) => s + (x as number), 0);
   /** Every country in every year whose markets were solved. */
   const solved = (result: SimulationResult) => result.years.flatMap((_, t) => result.world[t]!.solver.status === 'converged' ?
@@ -69,7 +71,7 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
         expect(k.extraUbi, where).toBeGreaterThanOrEqual(0);
         if (!k.ownCurrency) expect(k.extraUbi, where).toBe(0);
         // Its whole UBI is the amount that fills capacity. It is nothing when sales already do.
-        else expect(near(r.ubiPool - r.transfers, k.extraUbi, 1e-9 * r.gni), where).toBe(true);
+        else expect(within(r.ubiPool - r.transfers, k.extraUbi, 1e-9 * r.gni), where).toBe(true);
         if (k.filled < 1) expect(k.extraUbi, where).toBe(0);
         paid += k.extraUbi;
       }
@@ -143,11 +145,11 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
     }
   });
 
-  it('values a share at its 2026 value times the profit paid out on it over that paid out in 2026', () => {
+  it('values a share at its 2026 value times the profit made on it over that made in 2026', () => {
     for (const { result } of runs) for (const c of result.inputs) {
       const path = result.countries[c.iso3]!, first = path[0]!.stock;
       for (const r of path.slice(1)) {
-        expect(near(r.stock.price * first.dividend, first.price * r.stock.dividend, 1e-9 * first.price * first.dividend), `${c.iso3} ${r.year}`).toBe(true);
+        expect(within(r.stock.price * first.earningsPerShare, first.price * Math.max(0, r.stock.earningsPerShare), 1e-9 * first.price * first.earningsPerShare), `${c.iso3} ${r.year}`).toBe(true);
         expect(r.stock.issuance).toBe(0);
         expect(r.stock.shares).toBe(first.shares);
       }
@@ -160,9 +162,9 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
       // What the state takes in less what it pays out, UBI included.
       const balance = revenue(r) - r.publicSpending + r.serviceShortfall - (r.ubiPool - r.transfers);
       // Saving is done by people and owners, by firms and by the state, and by nobody else.
-      expect(near(r.savings, k.unspent + k.retained + balance, 1e-9 * r.gni), where).toBe(true);
+      expect(within(r.savings, k.unspent + k.retained + balance, 1e-9 * r.gni), where).toBe(true);
       if (k.ownCurrency && balance < 0) {
-        expect(near(r.budget.borrowed, -balance, 1e-9 * r.gni), where).toBe(true);
+        expect(within(r.budget.borrowed, -balance, 1e-9 * r.gni), where).toBe(true);
         expect(r.budget.repaid, where).toBe(0);
       }
       if (last) expect(near(r.budget.debt * k.priceChange, last.budget.debt + last.budget.borrowed - last.pk!.drawn - last.budget.repaid, 1e-12), where).toBe(true);
@@ -186,11 +188,12 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
 
   it('leaves no debt without an owner and no asset without a debtor', () => {
     for (const { result } of runs) for (const { r, c, last } of solved(result)) {
-      const k = r.pk!, where = `${c.iso3} ${r.year}`, gross = r.deposits! + k.firmCash + k.stateCash;
+      const k = r.pk!, where = `${c.iso3} ${r.year}`, gross = r.deposits! + k.stateCash;
       expect(Math.abs(gross - r.bankLoans! - r.budget.debt - k.abroad), where).toBeLessThan(1e-9 * Math.max(gross, r.gni));
-      // Firms and the state spend the money they have before they borrow.
-      if (k.newLoans > 0) expect(near(k.firmCash + k.retained + k.newLoans, r.investment + k.repaid, 1e-12), where).toBe(true);
-      if (last) expect(near(k.abroad, last.pk!.abroad + last.currentAccount, 1e-9 * r.gni), where).toBe(true);
+      // Firms borrow what they lack and pay out what they do not need, so no money stays idle in them.
+      expect(within(k.retained + k.newLoans, r.investment + k.repaid, 1e-6 * r.gni), where).toBe(true);
+      expect(Math.min(k.returned, k.newLoans), where).toBeLessThan(1e-6 * r.gni);
+      if (last) expect(within(k.abroad, last.pk!.abroad + last.currentAccount, 1e-9 * r.gni), where).toBe(true);
     }
   });
 
@@ -209,7 +212,7 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
           expect(filled).toBeLessThanOrEqual(full);
           // What a country buys beyond its own earnings is lent to it. Profit foreigners earn there can stay invested.
           const beyond = Math.min(0, r.foreignIncome) - r.currentAccount;
-          if (filled < full) expect(near(beyond, k.lent, 1e-6 * r.gni), `${w.year}`).toBe(true);
+          if (filled < full) expect(within(beyond, k.lent, 1e-6 * r.gni), `${w.year}`).toBe(true);
           if (k.extraUbi > 0) expect(beyond).toBeLessThanOrEqual(k.lent + 1e-6 * r.gni);
           expect(near(k.privateSpending, filled * k.desiredSpending, scale)).toBe(true);
           expect(near(r.investment, filled * k.wantedInvestment, scale)).toBe(true);
@@ -278,7 +281,7 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
         if (!last) { expect(k.levy, where).toBe(0); continue; }
         expect(k.levy >= 0 && k.levy <= k.leviable + close, where).toBe(true);
         // Short of the guarantee only where owners have nothing left to take.
-        if (r.ubiPool < k.guarantee - close) expect(near(k.levy, k.leviable, 1e-9 * r.gni), where).toBe(true);
+        if (r.ubiPool < k.guarantee - close) expect(within(k.levy, k.leviable, 1e-9 * r.gni), where).toBe(true);
         if (k.levy > close) expect(r.ubiPool <= k.guarantee + close, where).toBe(true);
         levied += k.levy;
       }
@@ -320,7 +323,7 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
         if (k.ownCurrency) expect(k.bondIncome, where).toBe(r.budget.interest);
         // All consumption is private purchases and public services. Interest is neither.
         const services = r.publicSpending - r.budget.interest - Math.max(0, r.serviceShortfall - (r.budget.interest - k.bondIncome));
-        expect(near(r.consumption, k.privateSpending + services, 1e-8 * r.gni), where).toBe(true);
+        expect(within(r.consumption, k.privateSpending + services, 1e-8 * r.gni), where).toBe(true);
         paid += k.bondIncome;
       }
       expect(paid).toBeGreaterThan(0);

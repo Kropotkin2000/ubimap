@@ -27,7 +27,7 @@ export function checkMarkets(
   const deflator = result.countries.USA?.[t]?.priceIndex ?? 1;
   const sum = (get: (x: CountryYear) => number) => rows.reduce((total, x) => total + get(x), 0);
   for (const key of Object.keys(rows[0]!.business) as (keyof CountryYear['business'])[]) {
-    if (!close(sum((x) => x.business[key]), sum((x) => x.issuer[key]))) {
+    if (!close(sum((x) => x.business[key]!), sum((x) => x.issuer[key]!))) {
       error('affiliate-accounts', year, `parent companies and subsidiaries disagree on ${key}`);
     }
   }
@@ -92,9 +92,11 @@ export function checkMarkets(
     }
     const basis = x.basis;
     if (paidOut) {
-      // 'pk': a share's value times the 2026 distribution is its 2026 value times this year's distribution.
-      if (basis.method !== 'reference' || !close(x.price * history[0]!.stock.dividend, history[0]!.stock.price * x.dividend) || x.issuance !== 0) {
-        error('stock-basis', year, 'share value does not follow the profit paid out', iso);
+      // 'pk': a share's value times 2026 profit is its 2026 value times this year's profit. It pays at least the 2026 share of it.
+      const first = history[0]!.stock, profit = Math.max(0, x.earningsPerShare);
+      if (basis.method !== 'reference' || !close(x.price * first.earningsPerShare, first.price * profit) || x.issuance !== 0 ||
+          x.dividend < first.dividend / first.earningsPerShare * profit * (1 - 1e-8)) {
+        error('stock-basis', year, 'share value does not follow profit, or profit is not paid out', iso);
       }
     } else if (basis.method === 'reference' || !(basis.survival >= 0 && basis.survival <= 1) ||
         !close(x.price, Math.max(basis.replacement, basis.runoff)) || !close(x.price, basis[basis.method])) {

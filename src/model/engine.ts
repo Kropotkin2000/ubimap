@@ -375,8 +375,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
   const hiredShare = each(() => 1);
   const bankLoans = each(() => 0);
   const deposits = each((_, i) => at(debt, i));
-  /** Money kept by firms and by states that owe nothing. */
-  const firmCash = each(() => 0);
+  /** Money kept by states that owe nothing. */
   const stateCash = each(() => 0);
   const abroadNow = (i: number) => at(assets, i) - inputs[i]!.netForeignAssets;
   // Money. Each currency has one price for general output. Nobody can undercut
@@ -845,7 +844,6 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           bankLoans[i] = at(bankLoans, i) / at(priceChange, i);
           // Claims on other countries are not in this money, so its price does not move them.
           deposits[i] = (at(deposits, i) - abroadNow(i)) / at(priceChange, i) + abroadNow(i);
-          firmCash[i] = at(firmCash, i) / at(priceChange, i);
           stateCash[i] = at(stateCash, i) / at(priceChange, i);
         }
       }
@@ -1549,7 +1547,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const allowance = pk ? retirements.map((x) => x.wear.compute) : depreciationAllowance;
       const rations = each(() => ration);
       const levies = each(() => 0);
-      const accounts: { bondIncome: number; loanInterest: number; guarantee: number; leviable: number; ownersBase: number; ownersIncome: number; desired: number; privateSpending: number; unspent: number; retained: number }[] = [];
+      const accounts: { bondIncome: number; loanInterest: number; guarantee: number; leviable: number; ownersBase: number; ownersIncome: number; desired: number; privateSpending: number; unspent: number; retained: number; repaid: number; returned: number }[] = [];
       const pf = price.food;
       const pm = price.mineral;
       const px = price.experience;
@@ -1680,7 +1678,12 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           const abroad = inc.foreign - rev.foreignIncome - rev.sovereignFund;
           // Firms pay their banks what the state pays its lenders. Banks belong to owners.
           const moneyRate = at(debt, i) > 0 ? limit.interest / at(debt, i) : 0, loanInterest = moneyRate * at(bankLoans, i);
-          const distributed = at(payoutRatio, i) * Math.max(0, earnings + abroad - loanInterest) + loanInterest;
+          const usual = at(payoutRatio, i) * Math.max(0, earnings + abroad - loanInterest) + loanInterest;
+          // Loans are repaid as the assets they bought wear out. Firms pay out the 2026 share of their profit, and
+          // whatever they keep beyond that and need for neither this year's orders nor repayments.
+          const repaid = at(bankLoans, i) * total(Object.values(at(retirements, i).wear)) / total(Object.values(at(books, i).operating));
+          const returnedAt = (filled: number) => Math.max(0, earnings + abroad + wear - usual - repaid - filled * at(commitments, i).cost);
+          let ration = at(rations, i), returned = returnedAt(ration), distributed = usual + returned;
           // Interest on public debt is income to those who hold it. It buys nothing by itself.
           const bond = limit.interest, services = obligations - bond;
           const other = bond + (inc.food + inc.fuel + inc.sites + inc.mineral - natural - at(processingSales, i) + inc.experience) * (1 - tauO);
@@ -1697,11 +1700,11 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             ownersBase[i] = Math.max(0, rest) / (at(pop, i) * at(currentIndex, i));
             owners0[i] = distributed + other + keep * aim;
           }
-          let extra = at(extraUbi, i), ration = at(rations, i), levy = 0;
+          let extra = at(extraUbi, i), levy = 0;
           // The UBI the state guarantees. What it does not pay out anyway is levied on owners' income, up to all of it.
-          const guarantee = dt ? P.guaranteedUbi * at(payout, i) * exShelter : 0, leviable = Math.max(0, distributed + other);
+          const guarantee = dt ? P.guaranteedUbi * at(payout, i) * exShelter : 0;
+          let leviable = 0, gain = 0;
           const base = at(ownersBase, i) * at(pop, i) * at(currentIndex, i);
-          const gain = distributed + other - at(owners0, i);
           const spendAt = (k: number) => {
             const due = obligations + extra;
             // A levy beyond what owners get above their 2026 spending cuts that spending.
@@ -1730,6 +1733,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             return P.ownersSpending > 0 && gain - levy + keep * still.consumption > 0 ? spendAt(P.ownersSpending) : still;
           };
           const spend = () => {
+            returned = returnedAt(ration);
+            distributed = usual + returned;
+            leviable = Math.max(0, distributed + other);
+            gain = distributed + other - at(owners0, i);
             levy = 0;
             if (!(guarantee > 0)) return spendAll();
             const most = Math.min(leviable, Math.max(0, guarantee - extra - at(pooling, i)));
@@ -1772,7 +1779,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             bondIncome: bondPaid, loanInterest, guarantee, leviable,
             ownersBase: base, ownersIncome, desired: ration > 0 ? (consumption - state) / ration : 0, privateSpending: consumption - state,
             unspent: takeHome + ubi + at(pooling, i) + ownersIncome - (consumption - state),
-            retained: earnings + abroad - distributed + wear,
+            retained: earnings + abroad - distributed + wear, repaid, returned,
           });
         } else allocation = allocateIncome({
           income: exShelter, revenue: fixedRevenue, housingShare: h, ordinaryTax: tauO, obligations,
@@ -2202,12 +2209,12 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const book = at(books, i);
       const wear = at(retirements, i).wear;
       const business = operatingAccount(book, wear, uses, inc, at(ev.revenue, i), at(ev.rents, i), at(ev.processingSales, i), c);
+      if (pk) business.returned = at(ev.accounts, i).returned;
       let flows: Pick<CountryYear, 'capacity' | 'utilisation' | 'jobless' | 'bankLoans' | 'deposits' | 'outputPerKwh' | 'pk'> = {};
       if (soldNow && paidNow && expectedWork) {
-        // Loans are repaid as the assets they bought wear out. Profit kept
-        // in the firm pays first; the bank lends the rest.
+        // Profit kept in the firm pays first; the bank lends the rest.
         const w = at(soldNow, i), pay = at(paidNow, i), account = at(ev.accounts, i), planned = at(expectedWork, i);
-        const repaid = at(bankLoans, i) * business.depreciation / business.operating;
+        const repaid = account.repaid;
         flows = {
           capacity: at(capacity, i), utilisation: w.q / at(capacity, i),
           jobless: at(employed, i) - pay.hired.office - pay.hired.physical,
@@ -2228,8 +2235,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             ownCurrency: at(issuer, i), extraUbi: at(ev.extraUbi, i), levy: at(ev.levies, i), guarantee: account.guarantee, leviable: account.leviable, atWork: at(atWork, i),
             wageSpending: at(wageSpending, i), ownersBase: account.ownersBase, ownersIncome: account.ownersIncome,
             desiredSpending: account.desired, privateSpending: account.privateSpending, unspent: account.unspent,
-            retained: account.retained, newLoans: Math.max(0, investmentTotal + repaid - account.retained - at(firmCash, i)), repaid,
-            firmCash: at(firmCash, i), stateCash: at(stateCash, i), drawn: Math.min(at(stateCash, i), at(ev.borrowed, i)), abroad: abroadNow(i),
+            retained: account.retained, newLoans: Math.max(0, investmentTotal + repaid - account.retained), repaid, returned: account.returned,
+            stateCash: at(stateCash, i), drawn: Math.min(at(stateCash, i), at(ev.borrowed, i)), abroad: abroadNow(i),
           },
         };
       }
@@ -2525,7 +2532,6 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         hiredShare[i] = (row.pk.hired.office + row.pk.hired.physical) / row.jobs.employed;
         bankLoans[i] = at(bankLoans, i) + row.pk.newLoans - row.pk.repaid;
         deposits[i] = at(deposits, i) + row.pk.unspent;
-        firmCash[i] = Math.max(0, at(firmCash, i) + row.pk.retained + row.pk.newLoans - row.investment - row.pk.repaid);
         // What the state neither spent nor used to repay. What it drew was not borrowed.
         const paidOut = row.publicSpending - row.serviceShortfall + row.ubiPool - row.transfers - row.pk.levy;
         const left = total(Object.values(row.revenue)) + row.budget.borrowed - paidOut - row.budget.repaid;

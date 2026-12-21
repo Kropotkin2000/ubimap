@@ -158,8 +158,8 @@ export function investorBase(opening: Opening, business: BusinessAccount[]) {
   function issuers(local: BusinessAccount[]) {
     const adjusted = local.map((b) => ({ ...b }));
     for (const key of Object.keys(local[0]!) as (keyof BusinessAccount)[]) {
-      const { received, paid } = direct(local.map((x) => x[key]));
-      for (let i = 0; i < local.length; i++) adjusted[i]![key] += received[i]! - paid[i]!;
+      const { received, paid } = direct(local.map((x) => x[key]!));
+      for (let i = 0; i < local.length; i++) adjusted[i]![key] = local[i]![key]! + (received[i]! - paid[i]!);
     }
     return adjusted;
   }

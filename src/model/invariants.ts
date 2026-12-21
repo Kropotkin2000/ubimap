@@ -676,14 +676,16 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
         const held = last ? (last.deposits! + last.pk!.unspent - k.abroad) / k.priceChange + k.abroad : r.budget.debt;
         const scale = Math.max(1, r.gni);
         // Every asset is someone's debt, and every surplus someone's deficit.
-        const owed = r.bankLoans! + r.budget.debt + k.abroad, own = r.deposits! + k.firmCash + k.stateCash;
+        const owed = r.bankLoans! + r.budget.debt + k.abroad, own = r.deposits! + k.stateCash;
         const publicBalance = sum(Object.values(r.revenue)) - (r.publicSpending - r.serviceShortfall) - (r.ubiPool - r.transfers - k.levy);
         if (Math.abs(own - owed) > REL_TOL * Math.max(scale, Math.abs(own), Math.abs(owed)) ||
-            Math.abs(k.unspent + k.retained - r.investment + publicBalance - r.currentAccount) > REL_TOL * scale || k.firmCash < 0 || k.stateCash < 0) {
+            Math.abs(k.unspent + k.retained - r.investment + publicBalance - r.currentAccount) > REL_TOL * scale || k.stateCash < 0 ||
+            // Firms borrow what they lack and pay out what they do not need. No money stays idle in them.
+            Math.abs(k.retained + k.newLoans - r.investment - k.repaid) > 1e-6 * scale || k.returned < 0 || (k.returned > 1e-6 * scale && k.newLoans > 1e-6 * scale)) {
           err('balance-sheet', year, `assets and debts differ by ${((own - owed) / scale * 100).toExponential(2)}% of GNI, or sector balances do not sum to zero`, iso3);
         }
         if (Math.abs(r.bankLoans! - loans) > REL_TOL * scale || Math.abs(r.deposits! - held) > REL_TOL * scale ||
-            Math.abs(k.newLoans - Math.max(0, r.investment + k.repaid - k.retained - k.firmCash)) > REL_TOL * scale ||
+            Math.abs(k.newLoans - Math.max(0, r.investment + k.repaid - k.retained)) > REL_TOL * scale ||
             !(k.repaid >= 0 && k.repaid <= r.bankLoans! + REL_TOL * scale) ||
             // Above full use every private purchase is filled in the same share, and none beyond it.
             !(k.filled >= 0 && k.filled <= k.capacityFilled && k.capacityFilled <= 1) ||

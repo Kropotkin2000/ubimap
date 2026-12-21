@@ -141,13 +141,13 @@ export interface PkAccount {
   retained: number;
   newLoans: number;
   repaid: number;
-  /** Money firms and the state hold at the start of the year: profit firms neither invested nor repaid, and
-   * surpluses left once the state owed nothing. Both are spent before anything is borrowed. */
-  firmCash: number;
+  /** Paid to owners beyond the 2026 share of profit, because firms needed it for neither orders nor repayments. */
+  returned: number;
+  /** Money the state holds at the start of the year: surpluses left once it owed nothing. It is spent before anything is borrowed. */
   stateCash: number;
   /** What the state takes from its money this year instead of borrowing it. */
   drawn: number;
   /** Claims on other countries gained since 2026, less those lost. Every other asset here is owed by
-   * someone in the country: savings + money of firms and state = loans + public debt + these claims. */
+   * someone in the country: savings + the state's money = loans + public debt + these claims. */
   abroad: number;
 }

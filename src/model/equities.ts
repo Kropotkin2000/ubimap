@@ -134,9 +134,9 @@ export function countryQuote(
   const scale = 100 / (p.pe * opening.earnings * usdDeflator);
   const earnings = current.earnings * scale;
   if (paidOut) {
-    // 'pk': a share is worth its 2026 value times the profit paid out on it now over that paid out
-    // in 2026. Loans pay for investment, so no shares are issued and the count stays as it was.
-    const dividend = Math.max(0, earnings) * Math.min(1, p.pe * p.yield);
+    // 'pk': a share is worth its 2026 value times the profit made on it now over that made in 2026.
+    // It pays the 2026 share of profit and whatever firms had no use for. Loans pay for investment, so no shares are issued and the count stays as it was.
+    const dividend = Math.max(0, earnings) * Math.min(1, p.pe * p.yield) + Math.max(0, current.returned ?? 0) * scale;
     const price = p.pe * Math.max(0, earnings);
     return {
       financing: 'self_funded', basis: { method: 'reference' }, price, dividend, earningsPerShare: earnings,

@@ -23,6 +23,8 @@ export interface BusinessAccount {
   cashFlow: number;
   /** Current natural rents, distinct from processing and recycled materials. */
   rents: number;
+  /** 'pk' only. Paid out beyond the usual share of profit because firms had no use for it. */
+  returned?: number;
 }
 
 const empty = (): Values => ({ structures: 0, robots: 0, compute: 0, energy: 0, storage: 0, processing: 0, retrofit: 0, oil: 0, gas: 0, coal: 0 });
