@@ -736,20 +736,9 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
         err('budget-allocation', year, 'debt repayment or UBI contribution exceeds the remaining surplus', iso3);
       }
       // 'pk': owners pay for the guaranteed UBI only what the state does not pay anyway, and never more than they get.
-      const topUp = k?.topUp ?? 0;
-      if (k && (!(levy >= 0 && levy <= k.leviable + cashTolerance) || topUp < 0 || (!P.worldGuarantee && topUp !== levy) ||
-          (topUp > 1e-5 * r.gni && r.ubiPool > k.guarantee + 1e-5 * r.gni) ||
-          (r.ubiPool < k.guarantee - 1e-5 * r.gni && levy < k.leviable - 1e-5 * r.gni))) {
+      if (k && (!(levy >= 0 && levy <= k.leviable + cashTolerance) || (levy > cashTolerance && r.ubiPool > k.guarantee + cashTolerance) ||
+          (r.ubiPool < k.guarantee - cashTolerance && levy < k.leviable - cashTolerance))) {
         err('ubi-guarantee', year, 'the levy on owners does not match the guaranteed UBI', iso3);
-      }
-      // One tax rate for owners everywhere, and nobody topped up above the common floor.
-      if (k && P.worldGuarantee) {
-        const first = rows[0]!.pk!, each = (x: CountryYear) => x.ubiPool / (x.pop * x.priceIndex);
-        const least = Math.min(...rows.map(each));
-        if (Math.abs(levy * first.leviable - first.levy * k.leviable) > REL_TOL * k.leviable * Math.max(1, first.leviable) ||
-            (topUp > 1e-5 * r.gni && each(r) > least + 1e-5 * r.gni / (r.pop * r.priceIndex))) {
-          err('ubi-guarantee', year, 'the world guarantee is not one floor paid by one tax rate', iso3);
-        }
       }
       if (before) {
         const opening = result.countries[iso3]![0]!;
@@ -761,7 +750,7 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       }
       if (r.ubiPool - r.transfers - handout - levy > P.ubiShareOfSurplus * surplus + REL_TOL * r.gni ||
           Math.abs(r.ubiPool - r.ubiPerPerson * r.pop * r.priceIndex) > REL_TOL * r.gni) err('ubi-budget', year, 'real payments or net contribution do not reconcile', iso3);
-      if (r.ubiPool < 0 || (!P.toggles.blocPooling && r.ubiPool - handout - topUp > P.ubiShareOfSurplus * surplus * (1 + REL_TOL) + 1e-6 * r.gni)) {
+      if (r.ubiPool < 0 || (!P.toggles.blocPooling && r.ubiPool - handout - levy > P.ubiShareOfSurplus * surplus * (1 + REL_TOL) + 1e-6 * r.gni)) {
         err('ubi-unfunded', year, `UBI ${r.ubiPool.toExponential(3)} exceeds ${P.ubiShareOfSurplus} of the budget surplus ${surplus.toExponential(3)}`, iso3);
       }
       if (revenue > r.gni) err('revenue-exceeds-income', year, 'the state collects more than national income', iso3);

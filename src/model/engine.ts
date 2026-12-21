@@ -6,7 +6,7 @@ import { seasonalSupply } from './seasonal';
 import { InfeasibleTrial, MarketSolver } from './equilibrium';
 import { noPower } from './power-dates';
 import { leaseConnections, productionServed, physicalLoad, robotPerformance, supportedShare, type IndustryLoad } from './plant-load';
-import { fixedLoad, kindCapacity, kindWork, root, commonFloor, type PkAccount } from './pk';
+import { fixedLoad, kindCapacity, kindWork, root, type PkAccount } from './pk';
 import { currencyOf, ownCurrency } from '../data/currency';
 import { inheritedGrid, noProjects } from './inherited';
 import { borrowingPath } from './borrowing';
@@ -359,10 +359,6 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
   const payoutRatio = baseValuations.map((v) => Math.min(1, v.pe * v.yield));
   /** World use of capacity. Above one, capacity is full and spending is rationed. */
   let pressure = 1;
-  /** The world guarantee: its programme, the least UBI per person in 2026 purchasing power, and the tax rate on owners' income. */
-  const shared = pk && P.worldGuarantee && P.guaranteedUbi > 0;
-  let worldProgram: UbiProgram = NO_PROGRAM;
-  let worldFloor = 0, worldRate = 0;
   const wageShare = { office: each(() => 0), physical: each(() => 0) };
   const openingPay = { office: each(() => 0), physical: each(() => 0) };
   /** A year of the cheapest healthy diet, before this year's retail price. Without a survey: the middle country's. */
@@ -799,7 +795,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         const office = kindPay(i, 'office', w.office, value.office), hands = kindPay(i, 'physical', w.hands, value.physical);
         const officeAlone = at(wageShare.office, i) * value.office * at(payGain, i);
         const officeYears = w.office.employed * at(officePeople, i), handYears = w.hands.employed * at(physicalPeople, i);
-        // People hold out for more than their UBI. Firms cannot pay beyond what sales leave after every other cost.
+        // People hold out for as much as their UBI. Firms cannot pay beyond what sales leave after every other cost.
         const more = office.held * officeYears + hands.held * handYears;
         const left = more > 0 ? w.q - office.pay * officeYears - hands.pay * handYears - w.aiBill - at(currentLeases, i).paid + Math.min(0, at(gridServices, i)) -
           at(fuelRun.purchases, i) - at(retirements, i).business - at(retirements, i).wear.robots - at(metalPerUnit, i) * w.q : 0;
@@ -892,8 +888,6 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     if (P.toggles.blocPooling) {
       for (const [bloc, b] of blocDisplacement) blocPrograms.set(bloc, stepUbiProgram(blocPrograms.get(bloc) ?? NO_PROGRAM, year, b.displaced / b.pop, ubiRule));
     }
-    if (shared) worldProgram = stepUbiProgram(worldProgram, year, total(displacement.map((x, i) => x * at(pop, i))) / total(pop), ubiRule);
-    const worldPayout = ubiPayoutFraction(worldProgram, ubiRule);
     const pooledBloc = each((c) => (P.toggles.blocPooling ? c.blocs[0] : undefined));
     const payout = each((_, i) => {
       const bloc = pooledBloc[i];
@@ -1554,8 +1548,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const aiEarned = paidNow ? paidNow.map((x) => x.aiIncome) : aiIncome;
       const allowance = pk ? retirements.map((x) => x.wear.compute) : depreciationAllowance;
       const rations = each(() => ration);
-      const levies = each(() => 0), topUps = each(() => 0), paidAnyway = each(() => 0);
-      const accounts: { bondIncome: number; loanInterest: number; guarantee: number; exShelter: number; leviable: number; ownersBase: number; ownersIncome: number; desired: number; privateSpending: number; unspent: number; retained: number }[] = [];
+      const levies = each(() => 0);
+      const accounts: { bondIncome: number; loanInterest: number; guarantee: number; leviable: number; ownersBase: number; ownersIncome: number; desired: number; privateSpending: number; unspent: number; retained: number }[] = [];
       const pf = price.food;
       const pm = price.mineral;
       const px = price.experience;
@@ -1703,17 +1697,15 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             ownersBase[i] = Math.max(0, rest) / (at(pop, i) * at(currentIndex, i));
             owners0[i] = distributed + other + keep * aim;
           }
-          const leviable = Math.max(0, distributed + other);
-          // The guaranteed UBI. What is not paid out anyway is levied on owners' income, up to all of it: on
-          // the country's own owners, or at one rate on those of the whole world.
-          const guarantee = !dt ? 0 : shared ? worldFloor * at(pop, i) * at(currentIndex, i) : P.guaranteedUbi * at(payout, i) * exShelter;
-          let extra = at(extraUbi, i), ration = at(rations, i), topUp = 0, levy = shared && dt ? worldRate * leviable : 0;
+          let extra = at(extraUbi, i), ration = at(rations, i), levy = 0;
+          // The UBI the state guarantees. What it does not pay out anyway is levied on owners' income, up to all of it.
+          const guarantee = dt ? P.guaranteedUbi * at(payout, i) * exShelter : 0, leviable = Math.max(0, distributed + other);
           const base = at(ownersBase, i) * at(pop, i) * at(currentIndex, i);
           const gain = distributed + other - at(owners0, i);
           const spendAt = (k: number) => {
             const due = obligations + extra;
             // A levy beyond what owners get above their 2026 spending cuts that spending.
-            const fixed = at(pooling, i) + extra + topUp + at(wageSpending, i) * takeHome + Math.max(0, base - Math.max(0, levy - Math.max(0, leviable - base))) + k * (gain - levy), slope = ration * k * keep;
+            const fixed = at(pooling, i) + extra + levy + at(wageSpending, i) * takeHome + Math.max(0, base - Math.max(0, levy - Math.max(0, leviable - base))) + k * (gain - levy), slope = ration * k * keep;
             let consumption = (services + ration * (fixed + rate * (fixedRevenue - due))) / (1 - ration * rate * tau - slope);
             let borrowed = 0;
             if (fixedRevenue + tau * consumption < due) {
@@ -1737,13 +1729,12 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             const still = spendAt(0);
             return P.ownersSpending > 0 && gain - levy + keep * still.consumption > 0 ? spendAt(P.ownersSpending) : still;
           };
-          const add = (x: number) => { topUp = x; if (!shared) levy = x; };
           const spend = () => {
-            add(0);
+            levy = 0;
             if (!(guarantee > 0)) return spendAll();
-            const most = Math.min(shared ? Infinity : leviable, Math.max(0, guarantee - extra - at(pooling, i)));
-            const short = (x: number) => { add(x * most); return guarantee - extra - at(pooling, i) - surplusUbi(spendAll().consumption) - topUp; };
-            if (rate > 0 && most > 0 && short(1) < 0) { if (short(0) > 0) root(short); else add(0); } else add(most);
+            const most = Math.min(leviable, Math.max(0, guarantee - extra - at(pooling, i)));
+            const short = (x: number) => { levy = x * most; return guarantee - extra - at(pooling, i) - surplusUbi(spendAll().consumption) - levy; };
+            if (rate > 0 && most > 0 && short(1) < 0) { if (short(0) > 0) root(short); else levy = 0; } else levy = most;
             return spendAll();
           };
           allocation = spend();
@@ -1755,7 +1746,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             const lent = at(externalDepth, i) * at(capacity, i);
             const spare = () => {
               allocation = spend();
-              return exShelter + at(pooling, i) + topUp - levy - (1 - h) * allocation.consumption - ration * at(commitments, i).cost - Math.min(0, inc.foreign) + lent;
+              return exShelter + at(pooling, i) - (1 - h) * allocation.consumption - ration * at(commitments, i).cost - Math.min(0, inc.foreign) + lent;
             };
             if (spare() < 0 && extra > 0) {
               const all = extra;
@@ -1770,17 +1761,15 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             extraUbi[i] = extra;
             rations[i] = ration;
             levies[i] = levy;
-            topUps[i] = topUp;
-            paidAnyway[i] = extra + at(pooling, i) + surplusUbi(allocation.consumption);
           }
           const { consumption, borrowed } = allocation;
           const due = obligations + extra;
           const cash = fixedRevenue + tau * consumption + borrowed - extra;
           const bondPaid = Math.min(bond, cash), state = Math.min(services, cash - bondPaid);
-          const ubi = surplusUbi(consumption) + extra + topUp;
+          const ubi = surplusUbi(consumption) + extra + levy;
           const ownersIncome = distributed + other + bondPaid - bond + keep * consumption - levy;
           accounts.push({
-            bondIncome: bondPaid, loanInterest, guarantee, exShelter, leviable,
+            bondIncome: bondPaid, loanInterest, guarantee, leviable,
             ownersBase: base, ownersIncome, desired: ration > 0 ? (consumption - state) / ration : 0, privateSpending: consumption - state,
             unspent: takeHome + ubi + at(pooling, i) + ownersIncome - (consumption - state),
             retained: earnings + abroad - distributed + wear,
@@ -1801,7 +1790,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         gni.push(y);
         consumption.push(cons);
         borrowed.push(allocation.borrowed);
-        savings.push(pk ? y + at(pooling, i) + at(topUps, i) - at(levies, i) - cons : Math.max(0, y + at(pooling, i) - cons));
+        savings.push(pk ? y + at(pooling, i) - cons : Math.max(0, y + at(pooling, i) - cons));
         publicSpending.push(obligations);
         potential.push(at(issuer, i) ? 0 : P.ubiShareOfSurplus * surplus);
       }
@@ -1831,12 +1820,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         }
       }
 
-      for (let i = 0; i < n; i++) ubiPool[i] = at(ubiPool, i) + at(extraUbi, i) + at(topUps, i);
-      // What the world guarantee promises each person, and the floor and tax rate that keep it with what this trial pays anyway.
-      const people = each((_, i) => at(pop, i) * at(currentIndex, i));
-      const promised = shared && dt ? P.guaranteedUbi * worldPayout * total(accounts.map((x) => x.exShelter)) / total(people) : 0;
-      const worldTarget = shared && dt ? commonFloor(paidAnyway, people, total(accounts.map((x) => x.leviable)), promised) : { floor: 0, share: 0 };
-      if (shared) accounts.forEach((x, i) => { x.guarantee = promised * at(people, i); });
+      for (let i = 0; i < n; i++) ubiPool[i] = at(ubiPool, i) + at(extraUbi, i) + at(levies, i);
 
       // Issue final contracts against actual saving only. A high-return
       // destination can attract investment even when every country has
@@ -1898,7 +1882,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       return {
         foreign, mix, rawHardware: rawMix.hardware, orders, buyerCost, mixTarget, cells, spotPack, li, fabrication, processingSales, rents, foodSupply, mineralSupply, experienceSupply, ordinaryMineral, mineralDemand, income, revenue, gni,
         consumption, savings, windfall, borrowed, publicSpending, costTarget, cost, scarcity, sought, shelterPrices, ubiPool, ubiPotential, transfers, investment, fundNow, financed, placedTarget, normalSaving, realNow, shares, foodDemand, foodBids, foodShares, travelWeight, travelShares,
-        experienceDemand, metalBids, sold, paidNow, ration, rations, accounts, levelTarget, extraUbi, levies, topUps, worldTarget,
+        experienceDemand, metalBids, sold, paidNow, ration, rations, accounts, levelTarget, extraUbi, levies,
       };
     };
 
@@ -1919,10 +1903,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const solver = new MarketSolver();
     const pool = P.toggles.blocPooling;
     const transferScale = histories.map((h, i) => h.at(-1)?.gni ?? inputs[i]!.gdp);
-    const floorScale = shared ? total(transferScale) / total(pop) : 1, sharedAt = 3 + (pool ? 4 : 3) * n;
-    const vector = (prices: typeof prevPrices, saving: number[], cost: number[], orders: number[], transfer: number[], mix: number[], level: number, world: { floor: number; share: number }) => {
-      const v = new Float64Array(sharedAt + mix.length + (pk ? 1 : 0) + (shared ? 2 : 0));
-      if (shared) { v[sharedAt] = world.floor / floorScale; v[sharedAt + 1] = world.share; }
+    const vector = (prices: typeof prevPrices, saving: number[], cost: number[], orders: number[], transfer: number[], mix: number[], level: number) => {
+      const v = new Float64Array(3 + mix.length + (pool ? 4 : 3) * n + (pk ? 1 : 0));
       v.set(mix, v.length - mix.length);
       if (pk) v[v.length - mix.length - 1] = Math.log(level);
       v[0] = Math.log(prices.food);
@@ -1951,7 +1933,6 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         if (pool) pooling[i] = v[3 + 3 * n + i]! * transferScale[i]!;
       }
       if (pk) pressure = Math.exp(v[v.length - recipes.length - 1]!);
-      if (shared) { worldFloor = Math.max(0, v[sharedAt]! * floorScale); worldRate = Math.min(1, Math.max(0, v[sharedAt + 1]!)); }
       return evaluate(price, placed, matchedCredit, pressure);
     };
     let ev = evaluate(price, placed, matchedCredit, pressure);
@@ -1974,11 +1955,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         Math.abs(Math.log(target.mineral / price.mineral)), ...mixShare.map((x, k) => Math.abs(ev.mixTarget[k]! - x)),
         Math.abs(Math.log(target.experience / price.experience)),
         gap, pk ? Math.abs(Math.log(ev.levelTarget / pressure)) : 0,
-        shared ? Math.max(Math.abs(ev.worldTarget.floor - worldFloor) / floorScale, Math.abs(ev.worldTarget.share - worldRate)) : 0,
       );
       if (residual < SOLVER_TOLERANCE) break;
-      const point = vector(price, placed, currentIndex, matchedCredit, pooling, mixShare, pressure, { floor: worldFloor, share: worldRate });
-      const delta = vector(target, ev.placedTarget, ev.costTarget, ev.financed, ev.transfers, ev.mixTarget, ev.levelTarget, ev.worldTarget);
+      const point = vector(price, placed, currentIndex, matchedCredit, pooling, mixShare, pressure);
+      const delta = vector(target, ev.placedTarget, ev.costTarget, ev.financed, ev.transfers, ev.mixTarget, ev.levelTarget);
       for (let i = 0; i < delta.length; i++) delta[i] = delta[i]! - point[i]!;
       ev = solver.step(point, delta, residual, tryPoint);
     }
@@ -2146,7 +2126,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
 
       // UBI paid from a deficit is owed like any other outlay, and is not a share of a surplus.
       const fiscal = settleBudget(at(debt, i), at(limits, i).interest, at(ev.publicSpending, i) + at(ev.extraUbi, i), total(Object.values(at(ev.revenue, i))),
-        at(ev.borrowed, i), at(ev.ubiPool, i) - at(ev.transfers, i) - at(ev.extraUbi, i) - at(ev.topUps, i));
+        at(ev.borrowed, i), at(ev.ubiPool, i) - at(ev.transfers, i) - at(ev.extraUbi, i) - at(ev.levies, i));
       const shelterPrice = at(ev.shelterPrices, i);
       priceIndex[i] = at(currentIndex, i);
       const deflator = at(pop, i) * at(priceIndex, i);
@@ -2245,7 +2225,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             aiBill: w.aiBill, profit: inc.structures,
             power: { needed: at(growthNeed, i), sited: at(forGrowth, i) }, short: { office: 0, physical: 0 },
             expectedOutput: planned.q, expectedNet: planned.q - planned.aiBill,
-            ownCurrency: at(issuer, i), extraUbi: at(ev.extraUbi, i), levy: at(ev.levies, i), topUp: at(ev.topUps, i), guarantee: account.guarantee, leviable: account.leviable, atWork: at(atWork, i),
+            ownCurrency: at(issuer, i), extraUbi: at(ev.extraUbi, i), levy: at(ev.levies, i), guarantee: account.guarantee, leviable: account.leviable, atWork: at(atWork, i),
             wageSpending: at(wageSpending, i), ownersBase: account.ownersBase, ownersIncome: account.ownersIncome,
             desiredSpending: account.desired, privateSpending: account.privateSpending, unspent: account.unspent,
             retained: account.retained, newLoans: Math.max(0, investmentTotal + repaid - account.retained - at(firmCash, i)), repaid,
@@ -2307,7 +2287,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         business,
         netExports, hardwareSales, hardwarePurchases,
         foreignIncome: inc.foreign, crossBorder: at(ev.foreign.accounts, i),
-        transfers: at(ev.transfers, i) + at(ev.topUps, i) - at(ev.levies, i),
+        transfers: at(ev.transfers, i),
         currentAccount,
         financing: { ...at(foreignBids, i), budget: pk ? investmentTotal : at(credit, i), position: at(claims, i), revaluation: 0,
           scarcity: ev.scarcity, requested: at(ev.cost, i), sought: at(ev.sought, i) },

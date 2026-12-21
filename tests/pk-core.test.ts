@@ -286,25 +286,6 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
     }
   }, 240_000);
 
-  it('pays one worldwide guarantee by taxing owners everywhere at one rate, and nobody gets less than the rest', () => {
-    for (const ownersSpending of [0, 1]) for (const guaranteedUbi of [0.2, 0.4]) {
-      const { result, stopped } = run({ framework: 'pk', ownersSpending, guaranteedUbi, worldGuarantee: true, endYear: 2060 });
-      expect(stopped).toBeUndefined();
-      expect(result.issues.filter((x) => x.level === 'error')).toEqual([]);
-      result.years.forEach((year, t) => {
-        const rows = result.inputs.map((c) => result.countries[c.iso3]![t]!), sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + f(r), 0);
-        const gni = sum((r) => r.gni), rate = sum((r) => r.pk!.levy) / sum((r) => r.pk!.leviable);
-        expect(Math.abs(sum((r) => r.pk!.topUp) - sum((r) => r.pk!.levy)), String(year)).toBeLessThan(1e-6 * gni);
-        expect(Math.abs(sum((r) => r.transfers)), String(year)).toBeLessThan(1e-6 * gni);
-        const promised = rows[0]!.pk!.guarantee / rows[0]!.pop / rows[0]!.priceIndex, least = Math.min(...rows.map((r) => r.ubiPerPerson));
-        // Below what was promised only when owners everywhere have nothing left to take.
-        if (least < promised * (1 - 1e-5)) expect(rate, String(year)).toBeGreaterThan(1 - 1e-6);
-        for (const r of rows) if (r.pk!.topUp > 1e-5 * r.gni) expect(near(r.ubiPerPerson / least, 1, 1e-3), String(year)).toBe(true);
-      });
-      expect(result.inputs.some((c) => result.countries[c.iso3]!.some((r) => r.transfers > 0.1 * r.gdp))).toBe(true);
-    }
-  }, 240_000);
-
   it('uses one price for all who use a currency', () => {
     for (const { result } of runs) result.years.forEach((_, t) => {
       for (const money of ['EUR', 'USD']) {

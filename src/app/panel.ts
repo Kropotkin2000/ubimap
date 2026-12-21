@@ -127,7 +127,7 @@ function countryTrade(view: View, c: CountryInput, row: CountryYear) {
       note('Food routes use OECD links where available. Partners change as the quantities bought and sold change.') :
       note('Power follows supply contracts. Food can move both ways. Other routes allocate net sales by sector using IMF trade links and distance.')) +
     '<h4>Net exports by sector</h4>' + bars +
-    facts([['Net exports', money(row.uses.netExports)], ['Net investment income', money(row.foreignIncome)], ['UBI from other countries, net', money(row.transfers)],
+    facts([['Net exports', money(row.uses.netExports)], ['Net investment income', money(row.foreignIncome)], ['Bloc transfers', money(row.transfers)],
       ['Net lending', money(row.currentAccount)], ['Opening position at cost', money(row.netForeignAssets)]]) +
     note('Annual flows in general goods at 2026 prices. Net lending falls below zero when a country borrows or sells assets.') +
     fundingPanel(c, row) +
@@ -207,17 +207,14 @@ function funding(view: View, row: CountryYear) {
     ['Ordinary taxes', r.ordinary], ['Business profits', r.business], ['Robots, AI & manufacturers', r.machines], ['Resource rents', r.resourceRent],
     ['Sovereign fund & foreign taxes', r.sovereignFund + r.foreignIncome],
   ];
-  const created = row.pk?.extraUbi ?? 0, levy = row.pk?.levy ?? 0, topUp = row.pk?.topUp ?? 0, world = p.framework === 'pk' && p.worldGuarantee;
-  const pooled = row.transfers - topUp + levy;
+  const created = row.pk?.extraUbi ?? 0, levy = row.pk?.levy ?? 0;
   const surplus = Math.max(0, gross - row.publicSpending - created);
   const budget: [string, string][] = [
     ['Total revenue', monthly(gross)], ['Services & benefits needed', monthly(row.publicSpending - row.budget.interest)],
     ['Debt interest', monthly(row.budget.interest)], ['Budget before borrowing', monthly(gross - row.publicSpending)],
   ];
   if (created > 0) budget.push(['UBI added so that all output sells', monthly(created)]);
-  if (world && levy > 0) budget.push(['UBI from the world guarantee', monthly(topUp)], ['Tax on owners for the world guarantee', monthly(levy)], ['Net from other countries', monthly(topUp - levy)]);
-  else if (levy > 0) budget.push(['UBI paid by a tax on owners', monthly(levy)]);
-  if (levy > 0) budget.push(['Share of owners’ income taken', pct(levy / row.pk!.leviable)]);
+  if (levy > 0) budget.push(['UBI paid by a tax on owners', monthly(levy)], ['Share of owners’ income taken', pct(levy / row.pk!.leviable)]);
   const drawn = row.pk?.drawn ?? 0;
   if (drawn > 0) budget.push(['Taken from public savings', monthly(drawn)]);
   if (row.budget.borrowed > drawn) budget.push([row.pk ? 'Added to public debt' : 'Borrowed for services', monthly(row.budget.borrowed - drawn)]);
@@ -225,8 +222,8 @@ function funding(view: View, row: CountryYear) {
   if (row.budget.repaid > 0) budget.push(['Surplus used to repay debt', monthly(row.budget.repaid)]);
   const retained = surplus - row.budget.repaid - (row.ubiPool - row.transfers - created - levy);
   if (retained > 1) budget.push([row.pk ? 'Added to public savings' : 'Surplus kept for other uses', monthly(retained)]);
-  if (p.toggles.blocPooling && row.transfers !== 0) {
-    budget.push(['Domestic UBI contribution', monthly(row.ubiPool - topUp - pooled)], ['EU transfer, net', monthly(pooled)]);
+  if (row.transfers !== 0) {
+    budget.push(['Domestic UBI contribution', monthly(row.ubiPool - row.transfers)], ['EU transfer, net', monthly(row.transfers)]);
   }
   budget.push(['Paid per resident', monthly(row.ubiPool)], ['Gross public debt / GDP', pct(row.budget.debt / row.gdp, 1)]);
   return note('Per resident per month, in 2026 US purchasing power.') +
@@ -240,7 +237,7 @@ function country(view: View, c: CountryInput): Rendered {
   const program = row.ubiProgram;
   const firstPayment = view.summaries[view.pace]!.ubi[c.iso3]!.findIndex((v) => v > 0);
   const start = result.years[firstPayment];
-  const status = (row.pk?.topUp ?? 0) > 0 && result.params.worldGuarantee ? 'Topped up by the world guarantee' : program.state === 'none' ? (start ? `First payment in ${start}` : 'No payment by 2100') :
+  const status = program.state === 'none' ? (start ? `First payment in ${start}` : 'No payment by 2100') :
     row.ubiPool <= 0 ? 'Program open · no payment' : program.state === 'phase_in' ? `Phasing in since ${program.startedYear}` : `Program since ${program.startedYear}`;
   const display = isUbi(metric) ? metric : 'ppp';
   const monthly = metricValue(display, row, c);

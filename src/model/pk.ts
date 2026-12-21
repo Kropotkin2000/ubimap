@@ -43,22 +43,6 @@ export function root(f: (x: number) => number) {
   return x;
 }
 
-/** One amount per weight that everyone gets at least, and the share of `funds` that takes. `paid` is what
- * each gets anyway. Where the funds cannot lift everyone to `target`, those with least are lifted first. */
-export function commonFloor(paid: number[], weight: number[], funds: number, target: number) {
-  const lift = (floor: number) => paid.reduce((s, x, i) => s + Math.max(0, floor * weight[i]! - x), 0);
-  const cost = lift(target);
-  if (cost <= funds) return { floor: target, share: funds > 0 ? cost / funds : 0 };
-  const order = paid.map((x, i) => ({ x, w: weight[i]! })).sort((a, b) => a.x / a.w - b.x / b.w);
-  let x = 0, w = 0, floor = 0;
-  for (const next of order) {
-    if (w > 0 && floor <= next.x / next.w) break;
-    x += next.x; w += next.w;
-    floor = (funds + x) / w;
-  }
-  return { floor, share: 1 };
-}
-
 /** Industrial electricity against the robot fleet, with fixed proportions.
  * The plant runs at the smaller of what physical work and buildings allow.
  * Same accounts as `physicalLoad`, without the production-function exponent. */
@@ -137,12 +121,10 @@ export interface PkAccount {
   /** Whether the state issues its own money, and UBI it paid from a deficit to keep capacity in use. */
   ownCurrency: boolean;
   extraUbi: number;
-  /** The guaranteed UBI, what is levied on owners to pay the part the state does not pay anyway, what the
-   * country's people get from it, and owners' income before the levy. The levy goes straight to UBI and never
-   * enters the budget. With a national guarantee the country's people get exactly what its owners pay. */
+  /** The UBI the state guarantees, what it levies on owners to pay the part it does not pay anyway, and
+   * owners' income before the levy. The levy goes straight to UBI and never enters the budget. */
   guarantee: number;
   levy: number;
-  topUp: number;
   leviable: number;
   /** People counted as going to work when home and travel energy were set. */
   atWork: number;

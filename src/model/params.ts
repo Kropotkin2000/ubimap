@@ -48,9 +48,6 @@ export interface Params {
   /** UBI the state guarantees once its programme has phased in, as a share of national income before housing.
    * What is not paid anyway is levied on owners' income ('pk' only). A policy. */
   guaranteedUbi: number;
-  /** One guarantee for the whole world: the same purchasing power for every person, paid by one tax rate on
-   * owners' income in all countries ('pk' only). A policy. */
-  worldGuarantee: boolean;
   /** Euro states can borrow whatever they need, as if each issued the money ('pk' only). */
   euroBacked: boolean;
   startYear: number;
@@ -327,7 +324,6 @@ const BASE: Params = {
   passThrough: 0,
   payAgainstUbi: 1,
   guaranteedUbi: 0,
-  worldGuarantee: false,
   euroBacked: false,
   startYear: FIRST_YEAR,
   endYear: LAST_YEAR,
