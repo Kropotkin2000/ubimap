@@ -75,8 +75,11 @@ export interface PkAccount {
   /** People working in each kind (heads) and pay for one task. */
   hired: { office: number; physical: number };
   payPerTask: { office: number; physical: number };
-  /** The most a full-time person is worth, and the fixed 2026 share of it that is paid. */
+  /** What a full-time person's work is worth, and the fixed 2026 share of it that is paid for tasks no
+   * machine can do. Pay for a task a machine can do, and the least people work for. */
   top: { office: number; physical: number };
+  beside: { office: number; physical: number };
+  floor: { office: number; physical: number };
   share: { office: number; physical: number };
   /** Bill for AI services, and the general sector's sales less every booked cost. */
   aiBill: number;

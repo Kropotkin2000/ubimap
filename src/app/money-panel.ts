@@ -43,6 +43,6 @@ export function moneyPanel(view: View, rows: CountryYear[]): string {
     ['Public debt', pct(sum((r) => r.budget.debt) / gdp) + ' of GDP'], ['Interest paid on it', pct(sum((r) => r.pk!.bondIncome) / gdp, 1) + ' of GDP'],
     ['Firms’ bank loans', pct(sum((r) => r.bankLoans!) / gdp) + ' of GDP'], ['Savings of people & owners since 2026', pct(sum((r) => r.deposits!) / gdp) + ' of GDP'],
     ['Saved this year', money(sum((r) => r.pk!.unspent))],
-  ]) + note('Firms make what they can sell and hire only for that. Pay for a task a machine can do is held down to what the machine costs. Profit is what is left after costs, and its owners decide how much of it to spend.') +
+  ]) + note('Firms make what they can sell and hire only for that. Pay for a task a machine can do is held down to what the machine costs, but not below what people will work for. Profit is what is left after costs, and its owners decide how much of it to spend.') +
     note('Prices follow costs only as far as competition passes savings on. They rise when a country orders more than can be made, or more than foreigners will lend it the means to import. Debts and savings are fixed in money, so falling prices make both weigh more.'));
 }

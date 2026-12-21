@@ -16,6 +16,9 @@ export interface Workshop {
 }
 
 export interface Auction {
+  /** 'pk': shares built of computing, and of everything else, where computing is served first. */
+  computing?: number;
+  others?: number;
   constraint: WorkshopConstraint;
   /** Fabrication rate budgeted before the auction, then its actual clearing price. */
   expected: number;

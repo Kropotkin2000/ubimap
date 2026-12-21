@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildInputs, makeParams, simulate, type SimulationResult } from '../src/model';
+import type { PkAccount } from '../src/model/pk';
 import { currencyOf, sharedCurrency } from '../src/data/currency';
 
 const file = 'data/build/dataset.json';
@@ -225,6 +226,33 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
       if (k.ownCurrency) expect(near(k.priceChange, 1 / last.pk!.filled, 1e-12), where).toBe(true);
     }
   });
+
+  it('never pays less than last year’s UBI or the cost of food, and lets the 2026 pay stand where that was lower', () => {
+    for (const { result } of runs) for (const { r, c, last } of solved(result)) {
+      const k = r.pk!, open = result.countries[c.iso3]![0]!, where = `${c.iso3} ${r.year}`;
+      if (!last) { expect(k.floor, where).toEqual({ office: 0, physical: 0 }); continue; }
+      const ubi = last.ubiPool / last.pop;
+      const paid = { office: r.payThinking / r.jobs.officeSchedule, physical: r.payPhysical / r.jobs.physicalSchedule };
+      const opening = { office: open.payThinking, physical: open.payPhysical };
+      for (const role of ['office', 'physical'] as const) {
+        expect(k.floor[role] >= ubi * (1 - 1e-12), where).toBe(true);
+        expect(paid[role] >= k.floor[role] * (1 - 1e-9), where).toBe(true);
+        expect(k.floor[role] <= Math.max(ubi, opening[role]) * (1 + 1e-9), where).toBe(true);
+      }
+    }
+  });
+
+  it('has machines do no less of the work when they are able to do more of it', () => {
+    const share = (automatableMax: number) => {
+      const { result } = run({ framework: 'pk', automatableMax, endYear: 2075 });
+      const rows = result.inputs.map((c) => result.countries[c.iso3]!.at(-1)!);
+      const total = (f: (k: PkAccount) => number) => rows.reduce((s, r) => s + f(r.pk!), 0);
+      return (['office', 'physical'] as const).map((role) => total((k) => k.byMachine[role]) / total((k) => k.byMachine[role] + k.byPeople[role]));
+    };
+    const some = share(0.95), all = share(0.999);
+    expect(all[0]!).toBeGreaterThan(some[0]!);
+    expect(all[1]!).toBeGreaterThan(some[1]!);
+  }, 240_000);
 
   it('uses one price for all who use a currency', () => {
     for (const { result } of runs) result.years.forEach((_, t) => {

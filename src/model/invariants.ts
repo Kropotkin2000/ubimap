@@ -371,13 +371,15 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       if (k) {
         // 'pk': every task is done by a machine or a person, machines only
         // inside the automatable share, people only as far as there are
-        // people. Pay is a fixed share of what the work is worth and goes to those hired.
+        // people. Pay is a fixed share of what the work is worth, less for tasks a machine
+        // can do, never below what people work for, and goes to those hired.
         const kind = (role: 'office' | 'physical', tasks: number, heads: number, schedule: number, paid: number) => {
           const needed = k.need[role] * r.grossGeneralOutput, share = k.byPeople[role] / k.available[role];
-          const rule = k.share[role] * k.top[role];
+          const open = k.byPeople[role] > 0 ? (tasks * needed - k.byMachine[role]) / k.byPeople[role] : 0, normal = k.share[role] * k.top[role];
+          const rule = Math.max(open * k.beside[role] + (1 - open) * normal, k.floor[role]) + (k.payGain - 1) * (1 - open) * normal;
           return close(k.byPeople[role] + k.byMachine[role], needed) && k.byMachine[role] <= tasks * needed * (1 + REL_TOL) + 1e-9 &&
             k.byMachine[role] >= 0 && k.byPeople[role] >= 0 && share <= 1 + REL_TOL && close(k.hired[role], share * heads) &&
-            close(paid / schedule, rule) && (t > 0 || close(k.top[role], schedule * r.grossGeneralOutput * r.afterLeases / heads / (k.need[role] * r.grossGeneralOutput / k.available[role])));
+            close(paid / schedule, rule) && k.beside[role] <= normal * (1 + REL_TOL) && (t > 0 || close(k.top[role], schedule * r.grossGeneralOutput * r.afterLeases / heads / (k.need[role] * r.grossGeneralOutput / k.available[role])));
         };
         const officeHeads = jobs.employed * r.thinkerShare, handHeads = jobs.employed * (1 - r.thinkerShare);
         if (!kind('office', r.cognitiveAdoption, officeHeads, jobs.officeSchedule, r.payThinking) ||
@@ -575,7 +577,7 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       const tender = r.robotOrders;
       const unitCounts = [...robotStages.map(k => tender[k]), ledger.paid.robots];
       if (unitCounts.some((q, j) => !(q >= 0 && Number.isFinite(q)) || (j > 0 && q > unitCounts[j - 1]! * (1 + REL_TOL) + 1e-7)) ||
-          !close(tender.contracted, tender.bid * world.build.auction.volume) ||
+          !close(tender.contracted, tender.bid * (world.build.auction.others ?? world.build.auction.volume)) ||
           !(tender.machine >= 0 && tender.generation >= 0 && tender.demandTwh >= 0) ||
           !Number.isFinite(tender.machine + tender.generation + tender.demandTwh + tender.spareTwh) ||
           // 'pk': no order is cut for lack of money, so there is no budget to stay within.

@@ -96,6 +96,7 @@ import {
 
 import { foodProjects, clearPlants, type FoodOutlook } from './food-plants';
 import { clearFood, foodAccount, foodBid, foodQuantity, foodReference } from './food-demand';
+import { foodSource, openingPrice } from '../data/food';
 import { householdPrice, MIN_GENERAL_BUDGET_SHARE } from './consumption';
 
 export { allocateWithCaps } from './tech';
@@ -359,6 +360,11 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
   /** World use of capacity. Above one, capacity is full and spending is rationed. */
   let pressure = 1;
   const wageShare = { office: each(() => 0), physical: each(() => 0) };
+  const openingPay = { office: each(() => 0), physical: each(() => 0) };
+  /** A year of the cheapest healthy diet, before this year's retail price. Without a survey: the middle country's. */
+  const diets = inputs.map((c) => foodSource(c.iso3).basket?.value);
+  const middleDiet = diets.filter((x) => x !== undefined).sort((x, y) => x - y)[Math.floor(diets.filter((x) => x !== undefined).length / 2)] ?? 0;
+  const dietCost = diets.map((x) => (x ?? middleDiet) * 365 * openingPrice);
   /** Share of take-home pay spent, owners' 2026 spending per resident in 2026 purchasing power, and their 2026 paid-out income. */
   const wageSpending = each(() => 1);
   const ownersBase = each(() => 0);
@@ -727,41 +733,52 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     });
     const retained = each((_, i) => 1 - at(currentLeases, i).paid / (at(output, i) - at(aiCost, i)));
     const gridServices = each((_, i) => at(royalties, i) - at(lineRents, i).hosted + at(lineRents, i).imported);
-    // 'pk' pay. A full-time person is paid a fixed share of the most the
-    // work is worth: what the output it makes sells for after site leases,
-    // and no more than a machine would cost for the same tasks. Slack
-    // moves money wages and prices together, so it does not move this.
+    // 'pk' pay. A full-time person is paid a fixed share of what the work is
+    // worth, which is what the output it makes sells for after site leases.
+    // Slack moves money wages and prices together, so it does not move this.
+    // Nobody works for less than food costs, or the 2026 pay where that was
+    // lower, nor for less than the chosen share of the UBI they get anyway.
+    const floor = each((_, i) => {
+      const last = countries[inputs[i]!.iso3]!.at(-1);
+      if (!pk || !last) return { office: 0, physical: 0 };
+      const food = at(dietCost, i) * last.food.retail, ubi = P.payAgainstUbi * last.ubiPool / last.pop;
+      return { office: Math.max(ubi, Math.min(food, at(openingPay.office, i))), physical: Math.max(ubi, Math.min(food, at(openingPay.physical, i))) };
+    });
     const tasksPerOffice = each((_, i) => at(units.office, i).perPerson * at(jobs, i).officeFit);
     const tasksPerHand = each((_, i) => at(units.physical, i).perPerson * at(jobs, i).physicalFit);
     const worth = (i: number, q: number) => {
       const net = 1 - at(currentLeases, i).paid / q;
       return { net, office: at(tasksPerOffice, i) * net / at(needOffice, i), physical: at(tasksPerHand, i) * net / at(needPhysical, i) };
     };
-    // A task a machine can do is worth no more than the machine costs. A
-    // task no machine can do keeps its value. The top for a kind is the
-    // average over the tasks its people do.
+    // A task a machine can do pays no more than the machine costs. A task
+    // no machine can do keeps its pay. The pay of a kind is the average
+    // over the tasks its people do, and at least what they work for.
     type Work = ReturnType<typeof workAt>[number];
     const payGain = each(() => 1);
-    const topAt = (i: number, w: Work, value: ReturnType<typeof worth>) => {
-      const contested = (k: Work['office'], tasks: number) => k.byPeople > 0 ? (tasks * k.tasks - k.byMachine) / k.byPeople : 0;
-      const ai = installedCompute > 0 ? Math.min(value.office, at(tasksPerOffice, i) * pkAiPrice * at(importCost, i)) : value.office;
-      const robot = Math.min(value.physical, at(tasksPerHand, i) * at(robotTaskCost, i));
+    const contestedShare = (k: Work['office'], tasks: number) => k.byPeople > 0 ? (tasks * k.tasks - k.byMachine) / k.byPeople : 0;
+    const machinePay = each((_, i) => ({
+      office: installedCompute > 0 ? at(tasksPerOffice, i) * pkAiPrice * at(importCost, i) : Infinity,
+      physical: at(tasksPerHand, i) * at(robotTaskCost, i),
+    }));
+    const kindPay = (i: number, role: 'office' | 'physical', k: Work['office'], value: number) => {
+      const contested = contestedShare(k, at(role === 'office' ? thinkingTasks : physicalTasks, i));
+      const normal = at(wageShare[role], i) * value, beside = Math.min(normal, at(machinePay, i)[role]);
+      const safe = (1 - contested) * normal;
       // Savings competition passes on lower prices, which raises what the pay
       // for tasks no machine can do is worth. A price on the rest is a price in goods.
-      const gain = at(payGain, i), office = contested(w.office, at(thinkingTasks, i)), hands = contested(w.hands, at(physicalTasks, i));
-      return {
-        office: office * ai + (1 - office) * gain * value.office,
-        physical: hands * robot + (1 - hands) * gain * value.physical,
-        safe: { office: (1 - office) * value.office, physical: (1 - hands) * value.physical },
-      };
+      return { pay: Math.max(contested * beside + safe, at(floor, i)[role]) + (at(payGain, i) - 1) * safe, safe, beside };
     };
     if (plant && !dt) {
       // Fix each kind's share once, so 2026 pay is the opening pay.
       workAt(() => 1).forEach((w, i) => {
-        const value = worth(i, w.q), top = topAt(i, w, value);
-        const labour = (1 - a) * w.q * value.net;
-        wageShare.office[i] = labour * at(payrollWeight, i) / at(officePeople, i) / top.office;
-        wageShare.physical[i] = labour * (1 - at(payrollWeight, i)) / at(physicalPeople, i) / top.physical;
+        const value = worth(i, w.q), labour = (1 - a) * w.q * value.net;
+        const share = (role: 'office' | 'physical', k: Work['office'], tasks: number, paid: number) => {
+          const contested = contestedShare(k, tasks), machine = at(machinePay, i)[role];
+          openingPay[role][i] = paid;
+          wageShare[role][i] = (paid <= machine ? paid : (paid - contested * machine) / (1 - contested)) / value[role];
+        };
+        share('office', w.office, at(thinkingTasks, i), labour * at(payrollWeight, i) / at(officePeople, i));
+        share('physical', w.hands, at(physicalTasks, i), labour * (1 - at(payrollWeight, i)) / at(physicalPeople, i));
       });
     }
     /** This year's price of general output over last year's. */
@@ -770,9 +787,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const revenue = pkAiPrice * total(work.map((w) => w.office.byMachine));
       return each((c, i) => {
         const w = at(work, i), value = worth(i, w.q), schedule = at(jobs, i);
-        const top = topAt(i, w, value);
-        const payOffice = at(wageShare.office, i) * top.office;
-        const payHands = at(wageShare.physical, i) * top.physical;
+        const office = kindPay(i, 'office', w.office, value.office), hands = kindPay(i, 'physical', w.hands, value.physical);
+        const payOffice = office.pay, payHands = hands.pay;
         const officeAlone = at(wageShare.office, i) * value.office * at(payGain, i);
         const officeYears = w.office.employed * at(officePeople, i), handYears = w.hands.employed * at(physicalPeople, i);
         const hired = { office: officeYears / schedule.officeSchedule, physical: handYears / schedule.physicalSchedule };
@@ -782,8 +798,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         const tax = payroll(c, at(payBasis, i), gross, hired.office, hired.physical, payOffice * officeYears, payHands * handYears);
         const proceeds = w.q - wages - w.aiBill - at(currentLeases, i).paid + Math.min(0, at(gridServices, i));
         return {
-          top: { office: top.office, physical: top.physical }, payOffice, payHands, officeAlone, hired, wages,
-          safe: at(wageShare.office, i) * top.safe.office * officeYears + at(wageShare.physical, i) * top.safe.physical * handYears, gross, tax, proceeds,
+          top: { office: value.office, physical: value.physical }, beside: { office: office.beside, physical: hands.beside }, payOffice, payHands, officeAlone, hired, wages,
+          safe: office.safe * officeYears + hands.safe * handYears, gross, tax, proceeds,
           bid: materialBid(mineralNeed(i, w.q), proceeds - at(fuelRun.purchases, i)),
           aiIncome: revenue * ((1 - ipShare) * at(hostShare, i) + ipShare * c.aiModelShare),
         };
@@ -895,6 +911,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     // over the years they remember.
     const salesGrowth = demandPast.map(meanGrowth);
     const expectedSales = each((_, i) => at(demandPast, i).at(-1)! * (1 + at(salesGrowth, i)));
+    // Machines are ordered for the sales expected when they arrive, and for what will have worn out by then.
+    const salesIn = (i: number, wait: number) => at(expectedSales, i) * (1 + at(salesGrowth, i)) ** (wait - 1);
     const structuresPlan = each((c, i) => {
       // Buildings for those sales, ordered as his builders already order, with no return required.
       if (pk) return buildingPlan(at(structures, i), at(pending, i).structures,
@@ -1086,10 +1104,11 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           // Robots for the automatable tasks at expected sales: all of them
           // once a robot costs less than last year's pay for the task,
           // otherwise only the tasks there are no people for.
-          const needed = at(needPhysical, i) * at(expectedSales, i);
+          const wait = lead('robots', i), needed = at(needPhysical, i) * salesIn(i, wait);
+          const left = (1 - P.depreciation.robots) ** wait * at(robots, i) + at(pending, i).robots;
           const cheaper = lastPay !== undefined && at(robotTaskCost, i) < lastPay.physical[i]!;
           const wanted = cheaper ? tasks * needed : Math.min(tasks * needed, Math.max(0, needed - at(makers, i)));
-          return { order: Math.max(0, wanted / work - at(survivingRobots, i)), first: (lastPay?.physical[i] ?? 0) * work,
+          return { order: Math.max(0, wanted / work - left), first: (lastPay?.physical[i] ?? 0) * work,
             cost: at(robotCapital, i) + at(throughput, i).perRobot * 1e9 * at(firmPrice, i) };
         }
         const curve = demandCurve(at(makers, i), at(makers0, i), at(made, i).thinking.effective / at(thinkers0, i),
@@ -1129,13 +1148,14 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const computePowerPrice = total(each((_, i) => at(computeMix, i) * at(contestedPrice, i)));
       const computeYearly = pricePerGw * total(each((_, i) => at(computeMix, i) * at(computeCharge, i))) + P.computeTwhPerGw * 1e9 * computePowerPrice;
       const breakEven = computeYearly * kwNext / 1e6 / (1 - ipShare) * (P.toggles.aiPremium ? 1 + P.aiPricePremium : 1);
-      const computeTarget = (pk ? total(each((_, i) => {
-        const needed = at(needOffice, i) * at(expectedSales, i);
+      const computeWait = total(each((_, i) => at(computeMix, i) * lead('compute', i)));
+      const computeTarget = pk ? total(each((c, i) => {
+        const needed = at(needOffice, i) * salesIn(i, computeWait), tasks = capability('office', year + computeWait, c.readiness, P);
         const cheaper = lastPay !== undefined && breakEven * at(importCost, i) < lastPay.office[i]!;
-        return cheaper ? at(thinkingTasksNext, i) * needed :
-          Math.min(at(thinkingTasksNext, i) * needed, Math.max(0, needed - at(thinkers, i)));
-      })) : total(nextCurves.map((c) => c.demand(breakEven).workers))) * kwNext / 1e6;
-      const computeGrowth = Math.max(0, computeTarget - total(survivingCompute));
+        return cheaper ? tasks * needed : Math.min(tasks * needed, Math.max(0, needed - at(thinkers, i)));
+      })) * technology(P, dt + computeWait - 1).kwNext / 1e6 : total(nextCurves.map((c) => c.demand(breakEven).workers)) * kwNext / 1e6;
+      const computeLeft = pk ? total(each((_, i) => (1 - P.depreciation.compute) ** computeWait * at(compute, i) + at(pending, i).compute)) : total(survivingCompute);
+      const computeGrowth = Math.max(0, computeTarget - computeLeft);
       const computeWant = computeMix.map((f) => f * computeGrowth);
 
       // Forward orders see measured reserves, equipment already funded
@@ -1299,11 +1319,24 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const requestedTwh = total(each((c, i) => equipmentEnergy(c, P, at(bids, i), at(grade, i), design, at(lines, i)).total));
       const { auction, shares: makerShares } = clearWorkshops(spendBids, requestedTwh, sites, P.construction.entryElasticity, priorMarkup);
       const quote = auction.multiplier;
-      const plans = bids.map((q) => scaleOrder(q, auction.volume));
+      // 'pk': where workshops cannot build everything, buyers of computing outbid the rest while a dollar of it
+      // saves more pay than a dollar of robots. The other orders share what is left. The total built is the same.
+      if (pk && lastPay && auction.volume < 1) {
+        const chips = total(costs.map((bill, i) => bill.compute * at(bidFraction, i)));
+        const saves = (pay: number[], cost: (i: number) => number, tasks: number[]) => total(tasks.map((x, i) => x * pay[i]!)) / total(tasks.map((x, i) => x * cost(i)));
+        const office = saves(lastPay.office, (i) => pkAiPrice * at(importCost, i), officeMarket);
+        const hands = saves(lastPay.physical, (i) => at(robotTaskCost, i), each((_, i) => at(makers, i) * at(physicalTasks, i)));
+        if (office > hands && chips < auction.volume * spendBids) {
+          auction.computing = 1;
+          auction.others = (auction.volume * spendBids - chips) / (spendBids - chips);
+        }
+      }
+      const others = auction.others ?? auction.volume, computing = auction.computing ?? auction.volume;
+      const plans = bids.map((q) => ({ ...scaleOrder(q, others), compute: q.compute * computing }));
       const planCost = costs.map((cost, i) => {
-        const f = at(bidFraction, i) * auction.volume * quote;
+        const f = at(bidFraction, i) * others * quote;
         return { structures: at(structuresPlan, i), robots: cost.robots * f,
-          compute: cost.compute * f, processing: cost.processing * f, energy: cost.energy * f };
+          compute: cost.compute * at(bidFraction, i) * computing * quote, processing: cost.processing * f, energy: cost.energy * f };
       });
       const machinesPlan = planCost.map((plan) => plan.robots + plan.compute + plan.energy + plan.processing);
       // At the calibration date current manufacturing income is already
@@ -1343,7 +1376,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const invest = expected.cost > 0 ? Math.min(1, credit[i]! / expected.cost) : 1;
       const ask = machineBid(proposals[i]!, i) + award.purchase[i]! * 1e9;
       const creditOnly = ask > 0 ? Math.min(1, credit[i]! / ask) : 1;
-      const fill = offer.bidFraction[i]! * offer.auction.volume * expected.fraction * invest;
+      const fill = offer.bidFraction[i]! * (offer.auction.others ?? offer.auction.volume) * expected.fraction * invest;
       const requested = gridOutput(proposals[i]!);
       return { fill, grid: { requested, creditOnly: requested * creditOnly, expected: requested * fill } };
     });
@@ -2158,7 +2191,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             byMachine: { office: w.office.byMachine, physical: w.hands.byMachine },
             hired: pay.hired,
             payPerTask: { office: pay.payOffice / at(tasksPerOffice, i), physical: pay.payHands / at(tasksPerHand, i) },
-            top: pay.top, share: { office: at(wageShare.office, i), physical: at(wageShare.physical, i) },
+            top: pay.top, beside: pay.beside, floor: at(floor, i), share: { office: at(wageShare.office, i), physical: at(wageShare.physical, i) },
             aiBill: w.aiBill, profit: inc.structures,
             power: { needed: at(growthNeed, i), sited: at(forGrowth, i) }, short: { office: 0, physical: 0 },
             expectedOutput: planned.q, expectedNet: planned.q - planned.aiBill,

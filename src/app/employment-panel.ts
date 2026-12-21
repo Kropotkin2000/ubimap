@@ -36,7 +36,7 @@ export function jobsView(view: View, rows: CountryYear[], c?: CountryInput) {
       ['Office pay per hour', hourly(x.hourlyOffice)], ['Hands-on pay per hour', hourly(x.hourlyPhysical)],
     ]) + note('Hourly pay divides annual gross employee earnings by 52 weeks of average hours worked, in 2026 US purchasing power. Shorter schedules and time spent looking for work affect production separately.'), true) +
     (pk ? fold('hiring', 'How firms hire', note('Firms hire for what they can sell. Machines first do the tasks they are able to do, as far as there are machines and power for them. People do the rest. Those left without work move to the other kind of job when it is short of people. Nobody is assumed to leave work because of UBI.') +
-      note('Pay is the share of the work’s value that it was in 2026. For a task a machine can do, that value is no more than what the machine costs.'), true) : fold('occupation-fit', 'How workers choose a job', (c ? facts([
+      note('Pay is the share of the work’s value that it was in 2026. For a task a machine can do, it is no more than what the machine costs. People turn down pay below their UBI, or below the cost of food.'), true) : fold('occupation-fit', 'How workers choose a job', (c ? facts([
       ['Office tasks per worker at equal hours', times(rows[0]!.jobs.officeFit)],
       ['Hands-on tasks per worker at equal hours', times(rows[0]!.jobs.physicalFit)],
     ]) + note('These figures compare the mix of people in each field with 2026 at the same hours and technology.') : '') +
