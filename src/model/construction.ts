@@ -91,6 +91,14 @@ export class Projects {
     }
   }
 
+  /** What will have been delivered this many years from now, with a part
+   * year counted as deliveryYears splits an order. */
+  arriving(kind: BuildKind, years: number) {
+    let delivered = 0;
+    for (const [i, lot] of this.due.entries()) if (lot) delivered += lot[kind] * Math.min(1, Math.max(0, years - i));
+    return delivered;
+  }
+
   advance(): Quantities {
     const ready = this.due.shift() ?? emptyProjects();
     // Re-sum outstanding cohorts. Subtracting completed trillion-dollar

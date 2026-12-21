@@ -45,10 +45,10 @@ import { warehouse, type Lots } from './warehouses';
 import { fuelWindfall, normalPrices, replacementCosts, resourceSaving, type ResourceSaving } from './windfall';
 import { allocateIncome, financingLimit, settleBudget } from './budget';
 import { emptyRating, materialKinds, scalableKinds, scaledRating } from './line-metals';
-import { buildingPlan, capitalDelay, commitProjects, emptyProjects, leadTime, Projects, timeFactor, type Quantities } from './construction';
+import { buildingPlan, capitalDelay, commitProjects, emptyProjects, leadTime, Projects, timeFactor, type BuildKind, type Quantities } from './construction';
 import { fields, drillingCost, reserveFields } from './geothermal';
 import { connectionValue, powerSites, generationMenu, siteGrid, type ConnectionPrice, type GridState } from './grid';
-import { transmission, Interconnectors, lineOrders } from './interconnect';
+import { transmission, Interconnectors, lineOrders, type LineBill } from './interconnect';
 import { allocateProjects, productive, type Equipment, type Valuations } from './portfolio';
 import { clearWorkshops, updateQuote, gridOutput, mainConstraint, robotGaps, scaleOrder, type BuildReport, type GridConstraint, type RobotConstraint } from './workshops';
 import {
@@ -319,6 +319,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
   let lithiumStocks = each((c, i) => ({ ...openingBatteries(c), capacity: at(pipeline, i).lithiumStart }));
   // Track the actual chemistry of each financed storage cohort.
   const lithiumQueue = each(() => new Projects());
+  /** The lines each country last bought, which say what its imported power takes to build. */
+  let lastLines: LineBill[] = each(() => ({ sent: 1, panelsGw: 0, cableCost: 0 }));
   let factoryDeliveries = each(() => ({ robots: 0, infrastructure: 0 }));
   let priorMarkup = 1;
   let previousLithium = lithiumBenchmark.reference;
@@ -723,8 +725,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     // Value a firm block against domestic production after paying for
     // compute. Idle installations cannot earn a second share of output
     // already supporting the occupied part of the same fleet.
-    const valuePerTwh = each((_, i) => (at(output, i) - at(aiCost, i)) /
-      Math.max(at(energyUse, i).total, at(variableCapacity, i)));
+    const powerBasis = each((_, i) => Math.max(at(energyUse, i).total, at(variableCapacity, i)));
+    const valuePerTwh = each((_, i) => (at(output, i) - at(aiCost, i)) / at(powerBasis, i));
     const activeSites = localLeases.map((s, i) => s.opening(at(valuePerTwh, i)));
     const { royalties, links, rents: lineRents } = network.settle(exportUse, P, seasons.map((x) => x.sales), valuePerTwh);
     // Electricity site leases are a cost of the whole production chain.
@@ -930,6 +932,19 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const expectedSales = each((_, i) => at(demandPast, i).at(-1)! * (1 + at(salesGrowth, i)));
     // Machines are ordered for the sales expected when they arrive, and for what will have worn out by then.
     const salesIn = (i: number, wait: number) => at(expectedSales, i) * (1 + at(salesGrowth, i)) ** (wait - 1);
+    // Only what is delivered by then counts towards that, not all that is on order.
+    const arriving = (kind: BuildKind, i: number, years: number) => at(projects, i).arriving(kind, years);
+    // Electricity a year for building machines and power plants: replacing what wears out, and growing as
+    // firms expect sales to grow. This year's own building is over before a plant ordered now can run.
+    const futureBuilding = (i: number) => {
+      const growth = Math.max(0, at(salesGrowth, i)), power = growth + P.energyWear;
+      return equipmentEnergy(inputs[i]!, P, { ...emptyProjects(),
+        robots: (growth + P.depreciation.robots) * at(robots, i), compute: (growth + P.depreciation.compute) * at(compute, i),
+        solar: power * at(solar, i), wind: power * at(wind, i), transmitted: power * at(transmitted, i), fusion: power * at(fusion, i),
+        thermal: power * at(fuelRun.country, i).gas.plant, coalPlant: power * at(fuelRun.country, i).coal.plant,
+        geothermal: (growth + 1 - survivingHeat) * at(geothermal, i), storage: (growth + P.storage.wear) * at(storage, i),
+      }, at(grade, i), design, at(lastLines, i)).total;
+    };
     const structuresPlan = each((c, i) => {
       // Buildings for those sales, ordered as his builders already order, with no return required.
       if (pk) return buildingPlan(at(structures, i), at(pending, i).structures,
@@ -1070,7 +1085,9 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     // across the customer's whole load, including motors, computing and
     // fabrication. The cost of buying out a particular industrial shift
     // below still uses its narrower production margin.
-    const powerBid = valuePerTwh.map((x) => x / 1e9);
+    // 'pk': a kWh is worth to a firm what it lets it sell, less every other cost of making that.
+    const powerBid = valuePerTwh.map((x, i) => (expectedPay ? Math.max(0, at(expectedPay, i).proceeds + at(currentLeases, i).paid -
+      at(fuelRun.purchases, i) - at(retirements, i).business - at(retirements, i).wear.robots - at(metalPerUnit, i) * at(output, i)) / at(powerBasis, i) : x) / 1e9);
     const powerValue = each((_, i) => at(output, i) / Math.max(1, at(energyUse, i).demand.production * 1e9));
     const outlook: FoodOutlook = {
       ...foodForecast, harvest: total(foodCapacity) * (1 + P.foodTrendGrowth),
@@ -1122,7 +1139,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           // once a robot costs less than last year's pay for the task,
           // otherwise only the tasks there are no people for.
           const wait = lead('robots', i), needed = at(needPhysical, i) * salesIn(i, wait);
-          const left = (1 - P.depreciation.robots) ** wait * at(robots, i) + at(pending, i).robots;
+          const left = (1 - P.depreciation.robots) ** wait * at(robots, i) + arriving('robots', i, wait);
           const cheaper = lastPay !== undefined && at(robotTaskCost, i) < lastPay.physical[i]!;
           const wanted = cheaper ? tasks * needed : Math.min(tasks * needed, Math.max(0, needed - at(makers, i)));
           return { order: Math.max(0, wanted / work - left), first: (lastPay?.physical[i] ?? 0) * work,
@@ -1171,7 +1188,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         const cheaper = lastPay !== undefined && breakEven * at(importCost, i) < lastPay.office[i]!;
         return cheaper ? tasks * needed : Math.min(tasks * needed, Math.max(0, needed - at(thinkers, i)));
       })) * technology(P, dt + computeWait - 1).kwNext / 1e6 : total(nextCurves.map((c) => c.demand(breakEven).workers)) * kwNext / 1e6;
-      const computeLeft = pk ? total(each((_, i) => (1 - P.depreciation.compute) ** computeWait * at(compute, i) + at(pending, i).compute)) : total(survivingCompute);
+      const computeLeft = pk ? total(each((_, i) => (1 - P.depreciation.compute) ** computeWait * at(compute, i) + arriving('compute', i, computeWait))) : total(survivingCompute);
       const computeGrowth = Math.max(0, computeTarget - computeLeft);
       const computeWant = computeMix.map((f) => f * computeGrowth);
 
@@ -1212,7 +1229,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         + at(conventional, i).twh + at(recyclingPower, i) + at(liWork, i).twh
         + (at(mining, i).runningKwh + at(mining, i).pendingKwh + at(syntheticWanted, i) * P.foodKwhPerDollar) / 1e9
         + incremental({ ...at(pending, i), robots: 0, compute: 0, lithium: 0, mines: 0 }, i) + at(lithium, i).pendingTwh
-        + at(factoryDeliveries, i).robots + at(factoryDeliveries, i).infrastructure);
+        + (pk ? futureBuilding(i) : at(factoryDeliveries, i).robots + at(factoryDeliveries, i).infrastructure));
       const generation = energyQuote.map(x => x.purchase * P.energyMargin);
       const projects = each((_, i): Valuations => {
         const quote = at(generation, i) * 1e9;
@@ -1264,8 +1281,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         return q;
       });
       const award = siteGrid(inputs, energySources, grid, proposals, growthNeed, retirementNeed, thermalRoom, savedFuel,
-        // 'pk': power that is needed is ordered, cheapest first, whatever a kWh would earn.
-        pk ? undefined : powerBid);
+        // Power that is needed is ordered, cheapest first, unless it would cost more than it lets firms sell.
+        powerBid);
       return { robotWant, foodOffers, award, growthNeed, proposals, throughput, incremental, coreLoad, robotCapital, lithium, values: projects, generation };
     };
     const startingMenu = menus(siteMarket(inputs, grid, openings, P, activity));
@@ -2378,6 +2395,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const normalSaving = total(ev.normalSaving);
     const batteryYear = summarizeBatteries(lithiumYears, finalCells, P);
     lithiumStocks = lithiumYears.map((x) => deliverBatteries(x, initialLi.cellShare, P));
+    lastLines = lines.map((x, i) => at(paid, i).transmitted > 0 ? x : at(lastLines, i));
     const buildEnergy = each((c, i) => equipmentEnergy(c, P, at(paid, i), at(grade, i), design, at(lines, i)));
     const buildTwh = total(buildEnergy.map((e) => e.total));
     const robotEnergyShare = buildTwh > 0 ? total(buildEnergy.map((e) => e.robots)) / buildTwh : 0;

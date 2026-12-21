@@ -52,6 +52,17 @@ describe('frontier, adoption and commissioning', () => {
     expect(() => queue.schedule('robots', 2, 0.5)).toThrow();
   });
 
+  it('counts by a date only what is delivered by then', () => {
+    const queue = new Projects();
+    queue.schedule('robots', 100, 1);
+    queue.schedule('robots', 400, 8.25);
+    expect([1, 1.5, 7, 8, 8.5, 9].map((years) => queue.arriving('robots', years))).toEqual([100, 100, 100, 400, 450, 500]);
+    expect(queue.arriving('compute', 9)).toBe(0);
+    queue.advance();
+    expect(queue.arriving('robots', 7)).toBe(300);
+    expect(queue.pending.robots).toBe(400);
+  });
+
   it('pairs machinery with the power and storage it needs', () => {
     const paid = { ...emptyProjects(), solar: 50, storage: 500, robots: 1e6 };
     const q = new Projects();
