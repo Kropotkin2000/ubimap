@@ -6,7 +6,7 @@ import { seasonalSupply } from './seasonal';
 import { InfeasibleTrial, MarketSolver } from './equilibrium';
 import { noPower } from './power-dates';
 import { leaseConnections, productionServed, physicalLoad, robotPerformance, supportedShare, type IndustryLoad } from './plant-load';
-import { fixedLoad, kindCapacity, kindWork, root, type PkAccount } from './pk';
+import { fixedLoad, kindCapacity, kindWork, ownersLeaving, plantLeaving, root, type PkAccount } from './pk';
 import { currencyOf, ownCurrency } from '../data/currency';
 import { inheritedGrid, noProjects } from './inherited';
 import { borrowingPath } from './borrowing';
@@ -400,6 +400,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
   const memory = Math.round(P.offerYears);
   const meanGrowth = (past: number[]) => past.slice(1).reduce((s, x, k) => s + x / at(past, k) - 1, 0) / memory;
   const demandPast = each((c, i) => Array.from({ length: memory + 1 }, (_, k) => at(grossOutput0, i) / (1 + c.growth) ** (memory + 1 - k)));
+  /** Share of owners' income the levy took last year, and money that owners who left have taken abroad. */
+  const levyRate = each(() => 0), moneyAway = each(() => 0);
+  /** Sales that go with plant moved between countries, until that plant is built and shows in what is sold. */
+  let moving: { left: number; sales: number }[][] = each(() => []);
   /** Last year's pay for one task, and what an office task would pay with no machine to compare. */
   let lastPay: { office: number[]; physical: number[]; officeAlone: number[] } | undefined;
 
@@ -929,9 +933,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     // 'pk': firms expect last year's demand to grow as it has on average
     // over the years they remember.
     const salesGrowth = demandPast.map(meanGrowth);
-    const expectedSales = each((_, i) => at(demandPast, i).at(-1)! * (1 + at(salesGrowth, i)));
+    const salesMoving = (i: number, years: number) => at(moving, i).reduce((s, x) => x.left - 1 <= years ? s + x.sales : s, 0);
+    const salesNext = (i: number, years: number) => Math.max(0, at(demandPast, i).at(-1)! * (1 + at(salesGrowth, i)) + salesMoving(i, years));
     // Machines are ordered for the sales expected when they arrive, and for what will have worn out by then.
-    const salesIn = (i: number, wait: number) => at(expectedSales, i) * (1 + at(salesGrowth, i)) ** (wait - 1);
+    const salesIn = (i: number, wait: number) => salesNext(i, wait) * (1 + at(salesGrowth, i)) ** (wait - 1);
     // Only what is delivered by then counts towards that, not all that is on order.
     const arriving = (kind: BuildKind, i: number, years: number) => at(projects, i).arriving(kind, years);
     // Electricity a year for building machines and power plants: replacing what wears out, and growing as
@@ -945,10 +950,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         geothermal: (growth + 1 - survivingHeat) * at(geothermal, i), storage: (growth + P.storage.wear) * at(storage, i),
       }, at(grade, i), design, at(lastLines, i)).total;
     };
-    const structuresPlan = each((c, i) => {
+    const homePlan = each((c, i) => {
       // Buildings for those sales, ordered as his builders already order, with no return required.
       if (pk) return buildingPlan(at(structures, i), at(pending, i).structures,
-        at(structures, i) * at(expectedSales, i) / at(buildings, i), at(salesGrowth, i),
+        at(structures, i) * salesNext(i, Infinity) / at(buildings, i), at(salesGrowth, i),
         leadTime('structures', at(factors, i), P), { ...P, requiredReturn }, at(annualWear, i));
       // The starting capital pipeline reflects observed historical growth.
       // Later builders can observe the change in labor supply to date.
@@ -964,6 +969,20 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       return buildingPlan(at(structures, i), at(pending, i).structures,
         c.capitalStock * at(output, i) / at(grossOutput0, i) * demand, trend, time, P, at(annualWear, i));
     });
+    // Owners look at what the levy took last year. Plants and data centres that stand never move: firms
+    // choose only where to put the next ones, which need land and power there and take years to build.
+    const leaving = P.levyAtSource ? each(() => 0) : ownersLeaving(levyRate, P.ownersMobile);
+    const marketSize = demandPast.map((x) => x.at(-1)!);
+    const relocation = plantLeaving(levyRate, marketSize, P.levyAtSource ? P.ownersMobile : 0);
+    const relocate = (orders: number[]) => orders.map((x, i) => x * (1 - at(relocation, i).share) +
+      total(orders.map((y, j) => y * at(relocation, j).share * at(at(relocation, j).to, i))));
+    const structuresPlan = relocate(homePlan), soldPerBuilding = each((_, i) => at(buildings, i) / at(structures, i));
+    // Owners who left hold their savings in the money of the country they went to. Someone there has to take
+    // the money they give up, and that uses up what foreigners will lend. What nobody takes stays.
+    const willLend = each((_, i) => at(externalDepth, i) * at(capacity, i));
+    const taken = each((_, i) => P.levyAtSource ? 0 : Math.max(-at(moneyAway, i), Math.min(at(willLend, i), at(leaving, i) * Math.max(0, at(deposits, i)) - at(moneyAway, i))));
+    const least = Math.min(...levyRate), havens = each((_, i) => at(levyRate, i) === least ? at(marketSize, i) : 0);
+    const moneyOut = each((_, i) => at(taken, i) - total(taken) * at(havens, i) / total(havens));
     const workshop = each((c, i) => pk ? c.manufacturing * at(capacity, i) / at(grossOutput0, i) :
       c.manufacturing * Math.pow(at(physicalWork, i), 1 - a) * at(scale, i) / at(grossOutput0, i));
 
@@ -1190,7 +1209,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       })) * technology(P, dt + computeWait - 1).kwNext / 1e6 : total(nextCurves.map((c) => c.demand(breakEven).workers)) * kwNext / 1e6;
       const computeLeft = pk ? total(each((_, i) => (1 - P.depreciation.compute) ** computeWait * at(compute, i) + arriving('compute', i, computeWait))) : total(survivingCompute);
       const computeGrowth = Math.max(0, computeTarget - computeLeft);
-      const computeWant = computeMix.map((f) => f * computeGrowth);
+      const computeWant = relocate(computeMix.map((f) => f * computeGrowth));
 
       // Forward orders see measured reserves, equipment already funded
       // and the electricity price offered to this particular operation.
@@ -1719,8 +1738,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           }
           let extra = at(extraUbi, i), levy = 0;
           // The UBI the state guarantees. What it does not pay out anyway is levied on owners' income, up to all of it.
-          const guarantee = dt ? P.guaranteedUbi * at(payout, i) * exShelter : 0;
-          let leviable = 0, gain = 0;
+          const guarantee = dt && (!P.guaranteedBy || P.guaranteedBy === c.iso3) ? P.guaranteedUbi * at(payout, i) * exShelter : 0;
+          let leviable = 0, reached = 0, gain = 0;
           const base = at(ownersBase, i) * at(pop, i) * at(currentIndex, i);
           const spendAt = (k: number) => {
             const due = obligations + extra;
@@ -1753,10 +1772,11 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             returned = returnedAt(ration);
             distributed = usual + returned;
             leviable = Math.max(0, distributed + other);
+            reached = leviable * (1 - at(leaving, i));
             gain = distributed + other - at(owners0, i);
             levy = 0;
             if (!(guarantee > 0)) return spendAll();
-            const most = Math.min(leviable, Math.max(0, guarantee - extra - at(pooling, i)));
+            const most = Math.min(reached, Math.max(0, guarantee - extra - at(pooling, i)));
             const short = (x: number) => { levy = x * most; return guarantee - extra - at(pooling, i) - surplusUbi(spendAll().consumption) - levy; };
             if (rate > 0 && most > 0 && short(1) < 0) { if (short(0) > 0) root(short); else levy = 0; } else levy = most;
             return spendAll();
@@ -1767,7 +1787,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             // beyond what it sells and earns abroad. Profit foreigners earn there
             // can stay invested. A state stops adding UBI at that limit. If private orders alone go beyond it the currency
             // falls, and what people and firms have buys less until imports fit.
-            const lent = at(externalDepth, i) * at(capacity, i);
+            const lent = at(willLend, i) - at(moneyOut, i);
             const spare = () => {
               allocation = spend();
               return exShelter + at(pooling, i) - (1 - h) * allocation.consumption - ration * at(commitments, i).cost - Math.min(0, inc.foreign) + lent;
@@ -1793,7 +1813,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           const ubi = surplusUbi(consumption) + extra + levy;
           const ownersIncome = distributed + other + bondPaid - bond + keep * consumption - levy;
           accounts.push({
-            bondIncome: bondPaid, loanInterest, guarantee, leviable,
+            bondIncome: bondPaid, loanInterest, guarantee, leviable: reached,
             ownersBase: base, ownersIncome, desired: ration > 0 ? (consumption - state) / ration : 0, privateSpending: consumption - state,
             unspent: takeHome + ubi + at(pooling, i) + ownersIncome - (consumption - state),
             retained: earnings + abroad - distributed + wear, repaid, returned,
@@ -2238,7 +2258,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           bankLoans: at(bankLoans, i), deposits: at(deposits, i), outputPerKwh: w.q / (use.total * 1e9),
           pk: {
             filled: at(ev.rations, i), capacityFilled: ev.ration, priceChange: at(priceChange, i), priceLevel: at(priceLevel, i), payGain: at(payGain, i),
-            lent: dt ? at(externalDepth, i) * at(capacity, i) : Infinity, bondIncome: account.bondIncome, loanInterest: account.loanInterest, wantedInvestment: at(ev.cost, i), demand: w.q * demandFactor, expectedGrowth: at(salesGrowth, i),
+            lent: dt ? at(willLend, i) - at(moneyOut, i) : Infinity, bondIncome: account.bondIncome, loanInterest: account.loanInterest, wantedInvestment: at(ev.cost, i), demand: w.q * demandFactor, expectedGrowth: at(salesGrowth, i),
             need: { office: at(needOffice, i), physical: at(needPhysical, i) },
             available: { office: at(thinkers, i), physical: at(makers, i) },
             byPeople: { office: w.office.byPeople, physical: w.hands.byPeople },
@@ -2249,7 +2269,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             aiBill: w.aiBill, profit: inc.structures,
             power: { needed: at(growthNeed, i), sited: at(forGrowth, i) }, short: { office: 0, physical: 0 },
             expectedOutput: planned.q, expectedNet: planned.q - planned.aiBill,
-            ownCurrency: at(issuer, i), extraUbi: at(ev.extraUbi, i), levy: at(ev.levies, i), guarantee: account.guarantee, leviable: account.leviable, atWork: at(atWork, i),
+            ownCurrency: at(issuer, i), extraUbi: at(ev.extraUbi, i), levy: at(ev.levies, i), guarantee: account.guarantee, leviable: account.leviable, left: at(leaving, i), moneyOut: at(moneyOut, i), plantOut: at(homePlan, i) - at(structuresPlan, i), atWork: at(atWork, i),
             wageSpending: at(wageSpending, i), ownersBase: account.ownersBase, ownersIncome: account.ownersIncome,
             desiredSpending: account.desired, privateSpending: account.privateSpending, unspent: account.unspent,
             retained: account.retained, newLoans: Math.max(0, investmentTotal + repaid - account.retained), repaid, returned: account.returned,
@@ -2548,6 +2568,9 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       if (!row.pk || !plant) labor[i] = advanceLabor(c, at(labor, i), row, history[0]!, history[dt - 1], P);
       else {
         hiredShare[i] = (row.pk.hired.office + row.pk.hired.physical) / row.jobs.employed;
+        // With no owner in reach and a guarantee unpaid, one who came back would lose everything.
+        levyRate[i] = row.pk.leviable > 0 ? row.pk.levy / row.pk.leviable : Number(row.ubiPool < row.pk.guarantee);
+        moneyAway[i] = at(moneyAway, i) + at(taken, i);
         bankLoans[i] = at(bankLoans, i) + row.pk.newLoans - row.pk.repaid;
         deposits[i] = at(deposits, i) + row.pk.unspent;
         // What the state neither spent nor used to repay. What it drew was not borrowed.
@@ -2572,6 +2595,12 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       physicalBefore[i] = at(physical, i).machineShare;
     }
     cumulativeSolarGw += connected.panelsGw;
+    // Customers go with the plant that serves them, as far as it was ordered.
+    moving = moving.map((x, i) => {
+      const next = x.flatMap((y) => y.left > 1 ? [{ ...y, left: y.left - 1 }] : []);
+      const sales = (at(structuresPlan, i) - at(homePlan, i)) * at(ev.financed, i) * at(soldPerBuilding, i);
+      return sales ? [...next, { left: Math.ceil(leadTime('structures', at(factors, i), P)), sales }] : next;
+    });
     efficiency = P.processIntensityFloor + (efficiency - P.processIntensityFloor) * Math.exp(-(P.efficiencyTrend + P.efficiencyFromResearch * research));
     const nextFuels = closeFuels(fuelRun, deliveries, inherited, P);
     fuelSystem.fields = nextFuels.fields;

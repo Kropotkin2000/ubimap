@@ -28,6 +28,25 @@ export function kindWork(machine: number, human: number, need: number, automatab
   return { tasks, byMachine, byPeople, employed: byPeople / human, mix };
 }
 
+/** Owners taxed where they live go to the country that takes least. Those who go are the share for whom
+ * the tax saved is more than leaving costs. */
+export function ownersLeaving(rate: number[], mobile: number) {
+  const least = Math.min(...rate);
+  return rate.map((x) => mobile * (x - least));
+}
+
+/** Firms taxed where they make their profit place new plant where less is taken: more of it the more
+ * that saves and the larger the market is. Plant that stands cannot move. */
+export function plantLeaving(rate: number[], size: number[], mobile: number) {
+  return rate.map((x) => {
+    const pull = rate.map((y, j) => size[j]! * Math.max(0, x - y)), all = pull.reduce((s, y) => s + y, 0);
+    if (!(all > 0)) return { share: 0, to: pull };
+    const to = pull.map((y) => y / all);
+    // Rounding alone could take the mean saving past the whole.
+    return { share: mobile * Math.min(1, to.reduce((s, w, j) => s + w * (x - rate[j]!), 0)), to };
+  });
+}
+
 /** Where a falling function crosses zero between 0, where it is above, and 1, where it is below. */
 export function root(f: (x: number) => number) {
   let a = 0, b = 1, fa = f(0), fb = f(1), side = 0;
@@ -126,6 +145,11 @@ export interface PkAccount {
   guarantee: number;
   levy: number;
   leviable: number;
+  /** Share of owners living where the levy does not reach them, and the money that went abroad with them this year. */
+  left: number;
+  moneyOut: number;
+  /** Buildings ordered in other countries this year to escape the levy, less those ordered here by firms that left others. */
+  plantOut: number;
   /** People counted as going to work when home and travel energy were set. */
   atWork: number;
   /** Share of take-home pay spent, owners' spending that does not follow this year's profit,

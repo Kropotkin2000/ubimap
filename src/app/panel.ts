@@ -215,6 +215,9 @@ function funding(view: View, row: CountryYear) {
   ];
   if (created > 0) budget.push(['UBI added so that all output sells', monthly(created)]);
   if (levy > 0) budget.push(['UBI paid by a tax on owners', monthly(levy)], ['Share of owners’ income taken', pct(levy / row.pk!.leviable)]);
+  if (row.pk && row.pk.left > 0) budget.push(['Owners living where this tax cannot reach', pct(row.pk.left)]);
+  if (row.pk && row.pk.moneyOut) budget.push([row.pk.moneyOut > 0 ? 'Savings owners took abroad' : 'Savings brought by owners from abroad', monthly(Math.abs(row.pk.moneyOut))]);
+  if (row.pk && row.pk.plantOut) budget.push([row.pk.plantOut > 0 ? 'New plants built abroad instead' : 'New plants attracted from abroad', monthly(Math.abs(row.pk.plantOut))]);
   const drawn = row.pk?.drawn ?? 0;
   if (drawn > 0) budget.push(['Taken from public savings', monthly(drawn)]);
   if (row.budget.borrowed > drawn) budget.push([row.pk ? 'Added to public debt' : 'Borrowed for services', monthly(row.budget.borrowed - drawn)]);

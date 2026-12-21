@@ -48,6 +48,13 @@ export interface Params {
   /** UBI the state guarantees once its programme has phased in, as a share of national income before housing.
    * What is not paid anyway is levied on owners' income ('pk' only). A policy. */
   guaranteedUbi: number;
+  /** The only country that guarantees it (ISO code), or '' for every country ('pk' only). */
+  guaranteedBy: string;
+  /** Share of owners who would leave to escape a tax that took everything ('pk' only). Fewer leave when it
+   * takes less: each goes once the tax saved is more than leaving costs them, and those costs are spread evenly. A declared unknown. */
+  ownersMobile: number;
+  /** The levy falls on profit where it is made, not on owners where they live ('pk' only). */
+  levyAtSource: boolean;
   /** Euro states can borrow whatever they need, as if each issued the money ('pk' only). */
   euroBacked: boolean;
   startYear: number;
@@ -324,6 +331,9 @@ const BASE: Params = {
   passThrough: 0,
   payAgainstUbi: 1,
   guaranteedUbi: 0,
+  guaranteedBy: '',
+  ownersMobile: 0,
+  levyAtSource: false,
   euroBacked: false,
   startYear: FIRST_YEAR,
   endYear: LAST_YEAR,
@@ -543,6 +553,7 @@ export function checkParams(p: Params) {
   if (p.framework !== 'original' && p.framework !== 'pk') throw new RangeError('Choose framework original or pk');
   if (!(p.ownersSpending >= 0 && p.ownersSpending <= 1)) throw new RangeError('Owners spending scale must be between 0 and 1');
   if (!(p.guaranteedUbi >= 0 && p.guaranteedUbi <= 1)) throw new RangeError('The guaranteed UBI must be a share of income between 0 and 1');
+  if (!(p.ownersMobile >= 0 && p.ownersMobile <= 1)) throw new RangeError('The share of owners who can leave must be between 0 and 1');
   if (!(p.payAgainstUbi >= 0)) throw new RangeError('Pay people work for cannot be negative');
   if (!(p.passThrough >= 0 && p.passThrough <= 1)) throw new RangeError('The share of costs passed on must be between 0 and 1');
   if (!(p.externalScale >= 0 && Number.isFinite(p.externalScale))) throw new RangeError('Check cross-border funding scale');

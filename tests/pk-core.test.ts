@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildInputs, makeParams, simulate, type SimulationResult } from '../src/model';
-import type { PkAccount } from '../src/model/pk';
+import { ownersLeaving, plantLeaving, type PkAccount } from '../src/model/pk';
 import { currencyOf, sharedCurrency } from '../src/data/currency';
 
 const file = 'data/build/dataset.json';
@@ -288,6 +288,43 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
       expect(levied).toBeGreaterThan(0);
     }
   }, 240_000);
+
+  it('lets owners leave a levy with their money, or build the next plants elsewhere, but moves no plant that stands', () => {
+    for (const levyAtSource of [false, true]) {
+      const { result, stopped } = run({ framework: 'pk', ownersSpending: 1, guaranteedUbi: 0.5, guaranteedBy: 'USA', ownersMobile: 0.5, levyAtSource, endYear: 2060 });
+      expect(stopped).toBeUndefined();
+      expect(result.issues.filter((x) => x.level === 'error')).toEqual([]);
+      let left = 0, out = 0;
+      for (const { r, c, last } of solved(result)) {
+        const k = r.pk!, where = `${c.iso3} ${r.year}`;
+        if (c.iso3 !== 'USA') {
+          expect(k.levy, where).toBe(0);
+          expect(k.left, where).toBe(0);
+          expect(k.moneyOut <= 0 && k.plantOut <= 0, where).toBe(true);
+          continue;
+        }
+        const rate = last && last.pk!.leviable > 0 ? last.pk!.levy / last.pk!.leviable : 0;
+        expect(near(k.left, levyAtSource ? 0 : 0.5 * rate, 1e-12), where).toBe(true);
+        if (levyAtSource) expect(k.moneyOut, where).toBe(0); else expect(k.plantOut, where).toBe(0);
+        expect(k.lent, where).toBeGreaterThanOrEqual(0);
+        // What stands wears out where it is, and goes no faster than that.
+        if (last) expect(r.capitalStock, where).toBeGreaterThan(last.capitalStock * (1 - (c.fixedAssets?.wear ?? result.params.depreciation.structures) - 1e-9));
+        left += k.left + k.moneyOut;
+        out += k.plantOut;
+      }
+      expect(levyAtSource ? out : left).toBeGreaterThan(0);
+    }
+  }, 240_000);
+
+  it('sends owners where least is taken, and new plant where it saves most on the largest market', () => {
+    expect(ownersLeaving([0.5, 0.1, 0.1], 0.5)).toEqual([0.2, 0, 0]);
+    const [high, middle, none] = plantLeaving([0.6, 0.3, 0], [1, 1, 3], 1);
+    expect(none!.share).toBe(0);
+    expect(middle!.to).toEqual([0, 0, 1]);
+    expect(middle!.share).toBeCloseTo(0.3, 12);
+    expect(high!.to[1]).toBeCloseTo(0.3 / 2.1, 12);
+    expect(high!.share).toBeCloseTo((0.3 * 0.3 + 1.8 * 0.6) / 2.1, 12);
+  });
 
   it('uses one price for all who use a currency', () => {
     for (const { result } of runs) result.years.forEach((_, t) => {

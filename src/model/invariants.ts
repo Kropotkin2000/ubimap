@@ -111,6 +111,8 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       'net foreign assets': sum(rows.map((r) => r.netForeignAssets)),
       'new claims at market prices': sum(rows.map((r) => position(r.financing.position))),
       'international price gains': sum(rows.map((r) => r.financing.revaluation)),
+      'money taken abroad by owners': sum(rows.map((r) => r.pk?.moneyOut ?? 0)),
+      'plant ordered in other countries': sum(rows.map((r) => r.pk?.plantOut ?? 0)),
     })) {
       if (Math.abs(value) > 1e-5 * worldGdp) err('world-sum', year, `world ${name} sum to ${((value / worldGdp) * 100).toExponential(2)}% of world GDP, not 0`);
     }

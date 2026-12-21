@@ -22,6 +22,7 @@ export const LEVERS = {
   passOn: { title: 'Savings from machines passed on in prices', min: 0, max: 100, step: 5, initial: 0 },
   refuse: { title: 'Lowest pay people accept, compared with UBI', min: 0, max: 200, step: 10, initial: 100 },
   guarantee: { title: 'UBI guaranteed, as a share of national income', min: 0, max: 100, step: 5, initial: 0 },
+  leave: { title: 'Owners who would leave to escape the tax on them', min: 0, max: 100, step: 5, initial: 0 },
   solar: { title: 'Eligible land open to solar farms', min: 0, max: 100, step: 1, initial: 100 },
   upgrade: { title: 'Industrial energy savings per 1% price rise', min: 0, max: 70, step: 5, initial: 40 },
   wind: { title: 'Viable wind sites open to construction', min: 0, max: 100, step: 5, initial: 100 },
@@ -55,9 +56,9 @@ export type Lever = keyof typeof LEVERS;
 export const LEVER_KEYS = Object.keys(LEVERS) as Lever[];
 export type Policy = Record<Lever, number>;
 /** Levers that act through rules only one of the two models has. */
-export const NEW_ONLY: Lever[] = ['owners', 'passOn', 'refuse', 'guarantee'];
+export const NEW_ONLY: Lever[] = ['owners', 'passOn', 'refuse', 'guarantee', 'leave'];
 export const ORIGINAL_ONLY: Lever[] = ['complement', 'choice', 'training', 'mobility', 'hours', 'participation', 'entrants', 'discount'];
-export interface Scenario { framework: Framework; euroBacked: boolean; pace: Pace; toggles: Toggles; policy: Policy; rates: RatePlan; listingBasis: ListingBasis }
+export interface Scenario { framework: Framework; euroBacked: boolean; guaranteedBy: string; levyAtSource: boolean; pace: Pace; toggles: Toggles; policy: Policy; rates: RatePlan; listingBasis: ListingBasis }
 
 export function readScenario(q: URLSearchParams): Scenario {
   const pace = q.get('p');
@@ -76,13 +77,15 @@ export function readScenario(q: URLSearchParams): Scenario {
   }
   if (listingBasis === 'steady') policy.entrants = defaultShare(listingBasis);
   const rates = ratePlan(Number(q.get('rates')), Number(q.get('shock') ?? 2031));
-  return { framework: q.get('model') === 'pk' ? 'pk' : 'original', euroBacked: q.get('euro') === 'backed', rates, listingBasis, pace: pace === 'slow' || pace === 'fast' ? pace : 'base', toggles, policy };
+  return { framework: q.get('model') === 'pk' ? 'pk' : 'original', euroBacked: q.get('euro') === 'backed', guaranteedBy: /^[A-Z]{3}$/.test(q.get('by') ?? '') ? q.get('by')! : '', levyAtSource: q.get('levy') === 'source', rates, listingBasis, pace: pace === 'slow' || pace === 'fast' ? pace : 'base', toggles, policy };
 }
 
 export function scenarioKey(s: Scenario): string {
   const q = new URLSearchParams({ p: s.pace });
   if (s.framework === 'pk') q.set('model', 'pk');
   if (s.euroBacked) q.set('euro', 'backed');
+  if (s.guaranteedBy) q.set('by', s.guaranteedBy);
+  if (s.levyAtSource) q.set('levy', 'source');
   const enabled = TOGGLE_KEYS.filter((k) => s.toggles[k]);
   if (enabled.length) q.set('t', enabled.join(','));
   if (s.rates.mode === 'historical') {
@@ -103,7 +106,7 @@ export function scenarioParams(s: Scenario) {
   const p = makeParams(s.pace, s.toggles);
   const plant = foodTechnology(s.policy.diet / 100);
   return {
-    ...p, framework: s.framework, ownersSpending: s.policy.owners / 100, passThrough: s.policy.passOn / 100, payAgainstUbi: s.policy.refuse / 100, guaranteedUbi: s.policy.guarantee / 100, euroBacked: s.euroBacked,
+    ...p, framework: s.framework, ownersSpending: s.policy.owners / 100, passThrough: s.policy.passOn / 100, payAgainstUbi: s.policy.refuse / 100, guaranteedUbi: s.policy.guarantee / 100, guaranteedBy: s.guaranteedBy, ownersMobile: s.policy.leave / 100, levyAtSource: s.levyAtSource, euroBacked: s.euroBacked,
     rates: s.rates, tax: { ...p.tax, machines: s.policy.tax / 100 },
     ubiShareOfSurplus: s.policy.payout / 100, ubiTriggerDisplacement: s.policy.trigger / 100,
     serviceIncomeElasticity: s.policy.services / 100,
