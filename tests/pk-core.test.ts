@@ -4,10 +4,7 @@ import { buildInputs, makeParams, simulate, type SimulationResult } from '../src
 import { sharedCurrency } from '../src/data/currency';
 
 const file = 'data/build/dataset.json';
-const combinations = [
-  { ubiPolicy: 'surplus', ownersSpending: 0 }, { ubiPolicy: 'surplus', ownersSpending: 1 },
-  { ubiPolicy: 'fullUse', ownersSpending: 0 }, { ubiPolicy: 'fullUse', ownersSpending: 1 },
-] as const;
+const combinations = [{ ownersSpending: 0 }, { ownersSpending: 1 }] as const;
 
 describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () => {
   const dataset = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
@@ -61,10 +58,97 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
     }
   });
 
-  it("sells all of the world's capacity every year under 'fullUse'", () => {
-    for (const { result, ubiPolicy } of runs) {
-      if (ubiPolicy === 'fullUse') for (const w of result.world) expect(w.utilisation, String(w.year)).toBeCloseTo(1, 9);
-      else for (const { r } of solved(result)) expect(r.pk!.extraUbi).toBe(0);
+  it("sells all of the world's capacity every year, with UBI from own-currency states filling the gap and no other UBI from them", () => {
+    for (const { result } of runs) {
+      let paid = 0;
+      for (const w of result.world) expect(w.utilisation, String(w.year)).toBeCloseTo(1, 9);
+      for (const { r, c } of solved(result)) {
+        const k = r.pk!, where = `${c.iso3} ${r.year}`;
+        expect(k.extraUbi, where).toBeGreaterThanOrEqual(0);
+        if (!k.ownCurrency) expect(k.extraUbi, where).toBe(0);
+        // Its whole UBI is the amount that fills capacity. It is nothing when sales already do.
+        else expect(near(r.ubiPool - r.transfers, k.extraUbi, 1e-9 * r.gni), where).toBe(true);
+        if (k.filled < 1) expect(k.extraUbi, where).toBe(0);
+        paid += k.extraUbi;
+      }
+      expect(paid).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps schedules and the workforce as in 2026 whatever UBI is paid', () => {
+    for (const { result } of runs) {
+      let ubi = 0;
+      for (const { r, c } of solved(result)) {
+        const where = `${c.iso3} ${r.year}`;
+        expect(r.jobs.officeSchedule, where).toBe(1);
+        expect(r.jobs.physicalSchedule, where).toBe(1);
+        expect(r.jobs.inactive, where).toBe(0);
+        expect(near(r.laborForce, r.jobs.potential, 1e-12), where).toBe(true);
+        expect(near(r.hoursShare, 1, 1e-12), where).toBe(true);
+        // The share between jobs stays at its opening value: nobody leaves work or search because of UBI.
+        expect(near(r.jobs.unemployment, c.work.unemployment, 1e-9), where).toBe(true);
+        ubi += r.ubiPool;
+      }
+      expect(ubi).toBeGreaterThan(0);
+    }
+  });
+
+  it('moves people without work to the kind that is short of people, as many as are needed and no others', () => {
+    for (const { result } of runs) {
+      let movers = 0;
+      for (const { r, c, last } of solved(result)) {
+        if (!last) continue;
+        const s = last.pk!.short, where = `${c.iso3} ${r.year}`;
+        const moved = s.office > 0 && s.physical < 0 ? Math.min(s.office, -s.physical) :
+          s.physical > 0 && s.office < 0 ? -Math.min(s.physical, -s.office) : 0;
+        const office = (y: typeof r) => y.jobs.employed * y.thinkerShare / y.jobs.potential;
+        const physical = (y: typeof r) => y.jobs.employed * (1 - y.thinkerShare) / y.jobs.potential;
+        expect(near(office(r), office(last) + moved, 1e-9), where).toBe(true);
+        expect(near(physical(r), physical(last) - moved, 1e-9), where).toBe(true);
+        // After the move no kind is still short while the other still has people without work.
+        expect(s.office - moved > 1e-12 && s.physical + moved < -1e-12, where).toBe(false);
+        expect(s.physical + moved > 1e-12 && s.office - moved < -1e-12, where).toBe(false);
+        movers += Math.abs(moved);
+      }
+      expect(movers).toBeGreaterThan(0);
+    }
+  });
+
+  it('orders the same in 2026 whatever return or country premium an investor would ask', () => {
+    const plain = run({ framework: 'pk', endYear: 2026 }).result;
+    const dear = run({ framework: 'pk', endYear: 2026, riskPremiumMax: 0.5 }).result;
+    for (const c of plain.inputs) {
+      const a = plain.countries[c.iso3]![0]!, b = dear.countries[c.iso3]![0]!;
+      expect(b.pk!.wantedInvestment, c.iso3).toBe(a.pk!.wantedInvestment);
+      expect(b.projects.paid, c.iso3).toEqual(a.projects.paid);
+      expect(b.energy.projectReturn, c.iso3).toBeGreaterThanOrEqual(a.energy.projectReturn);
+    }
+    expect(dear.inputs.some((c) => dear.countries[c.iso3]![0]!.energy.projectReturn > plain.countries[c.iso3]![0]!.energy.projectReturn)).toBe(true);
+  });
+
+  it('orders no more new power than the loads expected need beyond what exists and is on order', () => {
+    for (const { result } of runs) {
+      let met = 0, wanted = 0;
+      for (const { r, c } of solved(result)) {
+        const { needed, sited } = r.pk!.power;
+        expect(needed, `${c.iso3} ${r.year}`).toBeGreaterThanOrEqual(0);
+        expect(sited, `${c.iso3} ${r.year}`).toBeLessThanOrEqual(needed * (1 + 1e-9) + 1e-9);
+        if (needed > 0) wanted++;
+        if (needed > 0 && sited >= needed * (1 - 1e-9)) met++;
+      }
+      // Sites, fuel and connections can leave part of a need unmet. Most are met in full.
+      expect(met).toBeGreaterThan(wanted / 2);
+    }
+  });
+
+  it('values a share at its 2026 value times the profit paid out on it over that paid out in 2026', () => {
+    for (const { result } of runs) for (const c of result.inputs) {
+      const path = result.countries[c.iso3]!, first = path[0]!.stock;
+      for (const r of path.slice(1)) {
+        expect(near(r.stock.price * first.dividend, first.price * r.stock.dividend, 1e-9 * first.price * first.dividend), `${c.iso3} ${r.year}`).toBe(true);
+        expect(r.stock.issuance).toBe(0);
+        expect(r.stock.shares).toBe(first.shares);
+      }
     }
   });
 
@@ -125,20 +209,6 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
     }
   });
 
-  it('starts from the 2026 rate of investment instead of dropping to replacement', () => {
-    const original = run({ endYear: 2026 }).result;
-    const share = (result: SimulationResult, t: number) => {
-      const rows = result.inputs.map((c) => result.countries[c.iso3]![t]!);
-      // Only the accounting is asserted. The shares are printed to be read.
-      for (const r of rows) expect(near(r.uses.structures + r.uses.robots + r.uses.compute + r.uses.energy + r.uses.processing, r.investment, 1e-9 * r.gni)).toBe(true);
-      return rows.reduce((s, r) => s + r.investment, 0) / rows.reduce((s, r) => s + r.grossGeneralOutput, 0);
-    };
-    for (const { result, ubiPolicy, ownersSpending } of runs) {
-      if (ubiPolicy === 'surplus') console.info(`World investment / general output, surplus, owners ${ownersSpending}: 2026 ${share(result, 0).toFixed(3)}, ` +
-        `2027 ${share(result, 1).toFixed(3)}, 2028 ${share(result, 2).toFixed(3)}; original 2026 ${share(original, 0).toFixed(3)}`);
-    }
-  });
-
   it('sells exactly what the world makes, and pays a wage only to people who were hired, in every solved year', () => {
     for (const { result } of runs) {
       let idle = 0;
@@ -149,7 +219,6 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
         const made = rows.reduce((s, r) => s + r.grossGeneralOutput, 0);
         expect(Math.abs(rows.reduce((s, r) => s + r.netExports.general, 0)) / made).toBeLessThan(1e-6);
         expect(Math.abs(rows.reduce((s, r) => s + r.savings - r.investment, 0)) / made).toBeLessThan(1e-6);
-        if (w.utilisation! < 1 - 1e-9) expect(Math.abs(w.excessDemand!) / made).toBeLessThan(1e-6);
         for (const r of rows) {
           const k = r.pk!;
           expect(near(r.grossGeneralOutput, w.utilisation! * r.capacity!)).toBe(true);
@@ -166,8 +235,8 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
     }
   });
 
-  it.each(combinations.map((x, j) => [x.ubiPolicy, x.ownersSpending, j] as const))(
-    "runs %s with owners' spending %d from 2026 to 2100 with every book balanced", (_policy, _owners, j) => {
+  it.each(combinations.map((x, j) => [x.ownersSpending, j] as const))(
+    "runs with owners' spending %d from 2026 to 2100 with every year solved and every book balanced", (_owners, j) => {
       const { result, stopped } = runs[j]!;
       expect(stopped).toBeUndefined();
       expect(result.years.at(-1)).toBe(2100);

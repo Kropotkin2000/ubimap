@@ -69,8 +69,10 @@ export function checkBatteries(result: SimulationResult, error: Report) {
           above(x.extracted, Math.min(x.capacity * row.energy.powered.lithium, x.reserves)) ||
           above(x.converted, x.undeveloped) || above(x.converted * wear, x.added) ||
           above(x.added, (x.reserves - x.extracted + x.converted) * wear - x.capacity * (1 - wear)) ||
-          !close((x.added + (p.upstream.exploration - 1) * x.converted * wear) * (site?.cost ?? 0),
+          // An order smaller than the rounding of the reserve behind it adds no capacity.
+          !(close((x.added + (p.upstream.exploration - 1) * x.converted * wear) * (site?.cost ?? 0),
             row.projects.completed.lithium + row.materials.inherited.lithium * (site?.cost ?? 0)) ||
+            (x.added === 0 && row.projects.completed.lithium <= Number.EPSILON * x.reserves * (site?.cost ?? 0))) ||
           !close(x.miningTwh, x.extracted * (site ? lithiumMwh(site, p.electricEquivalent) : 0) / 1e6)) {
         fail('extraction, resource conversion, mine investment or power use disagree', iso);
       }

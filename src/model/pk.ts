@@ -74,6 +74,12 @@ export interface PkAccount {
   demand: number;
   /** Growth of demand firms expected when they ordered: the mean of recent years. */
   expectedGrowth: number;
+  /** New power still needed for the loads expected, after what exists and is on order, and what
+   * was found a site for (TWh a year). */
+  power: { needed: number; sited: number };
+  /** People each kind is short of (above zero) or has without work (below zero) for the sales firms
+   * expect next year, as shares of the workforce. Those without work move where people are short. */
+  short: { office: number; physical: number };
   /** Output and net value expected when leases and bids were priced. */
   expectedOutput: number;
   expectedNet: number;

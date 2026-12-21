@@ -326,8 +326,10 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
           !close(r.laborForce + jobs.inactive, jobs.potential) ||
           !close(jobs.employed / r.laborForce + jobs.unemployment, 1) ||
           !(jobs.exposed >= 0 && jobs.exposed <= 1 && jobs.unemployment >= 0 && jobs.unemployment < 1) ||
-          !close((jobs.officeFit / jobs.training.office.relative) ** P.jobChoice * r.thinkerShare, c.cognitiveShare) ||
-          !close((jobs.physicalFit / jobs.training.physical.relative) ** P.jobChoice * (1 - r.thinkerShare), 1 - c.cognitiveShare) ||
+          // 'pk': everyone does a full person's tasks on the 2026 schedule, and nobody has left the workforce.
+          (r.pk ? !(close(jobs.officeFit, 1) && close(jobs.physicalFit, 1) && jobs.officeSchedule === 1 && jobs.physicalSchedule === 1 && jobs.inactive === 0 && jobs.exposed === 0) :
+            !close((jobs.officeFit / jobs.training.office.relative) ** P.jobChoice * r.thinkerShare, c.cognitiveShare) ||
+            !close((jobs.physicalFit / jobs.training.physical.relative) ** P.jobChoice * (1 - r.thinkerShare), 1 - c.cognitiveShare)) ||
           !close(jobs.officeHours, jobs.officeSchedule * c.work.office) ||
           !close(jobs.physicalHours, jobs.physicalSchedule * c.work.physical) ||
           !close(r.hoursShare, r.thinkerShare * jobs.officeSchedule + (1 - r.thinkerShare) * jobs.physicalSchedule) ||
@@ -704,7 +706,7 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
           b.interest > r.publicSpending + cashTolerance || b.borrowed > Math.max(0, r.publicSpending + handout - revenue) + cashTolerance ||
           // 'pk': a state with its own money pays everything it owes, and borrows exactly the gap.
           (k?.ownCurrency && (r.serviceShortfall > cashTolerance || Math.abs(b.borrowed - Math.max(0, r.publicSpending + handout - revenue)) > cashTolerance)) ||
-          handout < 0 || (handout > 0 && !(k?.ownCurrency && P.ubiPolicy === 'fullUse'))) {
+          handout < 0 || (handout > 0 && !k?.ownCurrency)) {
         err('public-debt', year, 'public debt service, rollover or new borrowing disagrees with the budget', iso3);
       }
       if (Math.abs(r.serviceShortfall - Math.max(0, r.publicSpending - revenue - b.borrowed)) > cashTolerance ||
@@ -712,7 +714,8 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
         err('services', year, 'financed services or housing spending do not reconcile', iso3);
       }
       const rollout = ubiPayoutFraction(r.ubiProgram, { triggerDisplacement: P.ubiTriggerDisplacement, phaseInYears: P.ubiPhaseInYears });
-      const contribution = P.ubiShareOfSurplus * rollout * surplus;
+      // 'pk': a state with its own money shares out no surplus. Its UBI is the handout above.
+      const contribution = k?.ownCurrency ? 0 : P.ubiShareOfSurplus * rollout * surplus;
       if (Math.abs(r.ubiPool - r.transfers - contribution - handout) > cashTolerance ||
           Math.abs(b.repaid - Math.min(b.debt, surplus - contribution)) > cashTolerance) {
         err('budget-allocation', year, 'debt repayment or UBI contribution exceeds the remaining surplus', iso3);

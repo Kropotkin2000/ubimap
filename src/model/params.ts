@@ -39,9 +39,6 @@ export interface Params {
   framework: Framework;
   /** Share of the rise in owners' paid-out income since 2026 that they spend ('pk' only). A declared unknown. */
   ownersSpending: number;
-  /** 'surplus': UBI is a share of the budget surplus. 'fullUse' ('pk' only): states with their own
-   * currency also pay, from a deficit, the UBI that lets all capacity be sold. */
-  ubiPolicy: 'surplus' | 'fullUse';
   startYear: number;
   endYear: number;
   toggles: Toggles;
@@ -313,7 +310,6 @@ export interface Params {
 const BASE: Params = {
   framework: 'original',
   ownersSpending: 0,
-  ubiPolicy: 'surplus',
   startYear: FIRST_YEAR,
   endYear: LAST_YEAR,
   rates: { mode: 'neutral' },
@@ -531,7 +527,6 @@ export function makeParams(pace: Pace = 'base', toggles: Partial<Toggles> = {}, 
 export function checkParams(p: Params) {
   if (p.framework !== 'original' && p.framework !== 'pk') throw new RangeError('Choose framework original or pk');
   if (!(p.ownersSpending >= 0 && p.ownersSpending <= 1)) throw new RangeError('Owners spending scale must be between 0 and 1');
-  if (p.ubiPolicy !== 'surplus' && p.ubiPolicy !== 'fullUse') throw new RangeError('Choose UBI policy surplus or fullUse');
   if (!(p.externalScale >= 0 && Number.isFinite(p.externalScale))) throw new RangeError('Check cross-border funding scale');
   if (p.startYear !== FIRST_YEAR || !Number.isInteger(p.endYear) || p.endYear < p.startYear || p.endYear > LAST_YEAR) {
     throw new RangeError(`Simulation years must start in ${FIRST_YEAR} and end by ${LAST_YEAR}`);

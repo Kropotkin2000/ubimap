@@ -23,6 +23,7 @@ export function checkMarkets(
 ) {
   const { year, stock } = result.world[t]!;
   const prior = result.world[t - 1]?.stock;
+  const paidOut = result.params.framework === 'pk';
   const deflator = result.countries.USA?.[t]?.priceIndex ?? 1;
   const sum = (get: (x: CountryYear) => number) => rows.reduce((total, x) => total + get(x), 0);
   for (const key of Object.keys(rows[0]!.business) as (keyof CountryYear['business'])[]) {
@@ -67,7 +68,9 @@ export function checkMarkets(
     if (!before) {
       const row = result.inputs[i]!.valuation;
       const pe = row?.pe ?? result.params.equity.pe;
-      const dividend = row?.yieldPct ?? 100 * result.params.equity.yield;
+      const quoted = row?.yieldPct ?? 100 * result.params.equity.yield;
+      // 'pk': the 2026 distribution is the paid-out part of 2026 earnings.
+      const dividend = paidOut ? Math.min(quoted, 100 / pe) : quoted;
       if (x.basis.method !== 'reference' || !close(x.earningsPerShare, 100 / pe) || !close(x.dividend, dividend)) {
         error('stock-origin', year, 'opening yield or earnings do not match the benchmark', iso);
       }
@@ -82,13 +85,18 @@ export function checkMarkets(
     const outstanding = old.shares * (1 + x.listings);
     const { listingBasis, entrantShare } = result.params.equity;
     const growth = (a.operating + a.pending) / (before.issuer.operating + before.issuer.pending);
-    const legacy = listingBasis === 'profits' ? 1 - entrantShare * (1 - old.peakEarnings / x.peakEarnings)
+    const legacy = paidOut ? 1 : listingBasis === 'profits' ? 1 - entrantShare * (1 - old.peakEarnings / x.peakEarnings)
       : listingBasis === 'investment' ? Math.min(1, growth ** -entrantShare) : Math.exp(-STEADY_ENTRY);
     if (!close(outstanding * legacy, old.shares) || !close(x.peakEarnings, Math.max(old.peakEarnings, x.earningsPerShare * outstanding))) {
       error('listing-ownership', year, 'pre-existing claims on new companies disagree with the listing rule', iso);
     }
     const basis = x.basis;
-    if (basis.method === 'reference' || !(basis.survival >= 0 && basis.survival <= 1) ||
+    if (paidOut) {
+      // 'pk': a share's value times the 2026 distribution is its 2026 value times this year's distribution.
+      if (basis.method !== 'reference' || !close(x.price * history[0]!.stock.dividend, history[0]!.stock.price * x.dividend) || x.issuance !== 0) {
+        error('stock-basis', year, 'share value does not follow the profit paid out', iso);
+      }
+    } else if (basis.method === 'reference' || !(basis.survival >= 0 && basis.survival <= 1) ||
         !close(x.price, Math.max(basis.replacement, basis.runoff)) || !close(x.price, basis[basis.method])) {
       error('stock-basis', year, 'price must use the higher ex-distribution value', iso);
     } else {

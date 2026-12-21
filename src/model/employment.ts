@@ -189,6 +189,29 @@ export function placeWorkers(people: Workers, work: Pick<CountryInput['work'], '
   };
 }
 
+/** 'pk': people who are offered work take it. Nobody leaves the workforce because of UBI and
+ * schedules stay as in 2026. His search and separation flows are kept as they are, which holds
+ * the share of people between jobs at its opening value. If one kind of work is short of people
+ * (`short` above zero, as a share of the workforce) while the other has people without work
+ * (below zero), as many of those move as are needed. */
+export function moveToWork(c: CountryInput, state: LaborState, short: Fields<number>): LaborState {
+  const next = placeWorkers(state.people, c.work, 0, 0, 0, { retrainRate: 0, jobChoice: 1 });
+  const to = short.office > 0 && short.physical < 0 ? 'office' : short.physical > 0 && short.office < 0 ? 'physical' : undefined;
+  if (to) {
+    const from = to === 'office' ? 'physical' : 'office';
+    const share = Math.min(short[to], -short[from]) / next.people[from];
+    for (const source of roles) {
+      const moved = share * next.flows[source][from];
+      next.flows[source][to] += moved;
+      next.flows[source][from] -= moved;
+    }
+    const moved = share * next.people[from];
+    next.people[to] += moved;
+    next.people[from] -= moved;
+  }
+  return { ...next, tenure: nextTenure(state.tenure, next.flows, next.people), expected: 0, officeSchedule: 1, physicalSchedule: 1 };
+}
+
 /** Apply annual transitions to the next year's workforce. The long-term
  * share estimates annual survival in search under a constant hazard.
  * Ordinary separations reproduce the observed unemployment rate in a

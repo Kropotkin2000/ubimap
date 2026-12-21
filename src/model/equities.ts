@@ -113,9 +113,10 @@ export function runoffValue(current: BusinessAccount, opening: BusinessAccount, 
 
 /** At the opening quote, the trailing yield is a reference. Cash starts
  * accruing the following year, after the investor purchases the holding. */
-export function openingQuote(assumptions: Multiple): CountryQuote {
+export function openingQuote(assumptions: Multiple, paidOut = false): CountryQuote {
   return {
-    financing: 'opening', basis: { method: 'reference' }, price: 100, totalReturn: 100, dividend: 100 * assumptions.yield, cashPaid: 0,
+    financing: 'opening', basis: { method: 'reference' }, price: 100, totalReturn: 100, cashPaid: 0,
+    dividend: paidOut ? 100 * Math.min(1, assumptions.pe * assumptions.yield) / assumptions.pe : 100 * assumptions.yield,
     shares: 1, weight: 0, capitalization: 1, issuance: 0, listings: 0,
     peakEarnings: 100 / assumptions.pe, normalized: 100 / assumptions.pe,
     earningsPerShare: 100 / assumptions.pe, raised: 0, retained: 0,
@@ -124,7 +125,7 @@ export function openingQuote(assumptions: Multiple): CountryQuote {
 
 export function countryQuote(
   current: BusinessAccount, previous: BusinessAccount, opening: BusinessAccount,
-  last: CountryQuote, usdDeflator: number, priorDeflator: number, p: Multiple,
+  last: CountryQuote, usdDeflator: number, priorDeflator: number, p: Multiple, paidOut = false,
 ): CountryQuote {
   // Issuer earnings and investment are in the same currency. Holding the
   // exchange rate at its starting level cancels that conversion in the ratio.
@@ -132,6 +133,18 @@ export function countryQuote(
       usdDeflator > 0 && priorDeflator > 0)) throw new RangeError('Check opening earnings, operating assets and price levels');
   const scale = 100 / (p.pe * opening.earnings * usdDeflator);
   const earnings = current.earnings * scale;
+  if (paidOut) {
+    // 'pk': a share is worth its 2026 value times the profit paid out on it now over that paid out
+    // in 2026. Loans pay for investment, so no shares are issued and the count stays as it was.
+    const dividend = Math.max(0, earnings) * Math.min(1, p.pe * p.yield);
+    const price = p.pe * Math.max(0, earnings);
+    return {
+      financing: 'self_funded', basis: { method: 'reference' }, price, dividend, earningsPerShare: earnings,
+      issuance: 0, listings: 0, shares: last.shares, weight: 0, capitalization: price * last.shares / 100,
+      totalReturn: last.totalReturn * (price + dividend) / last.price, cashPaid: last.cashPaid + dividend,
+      peakEarnings: Math.max(last.peakEarnings, earnings), normalized: earnings, raised: 0, retained: earnings - dividend,
+    };
+  }
   const expansion = (current.investment - current.depreciation) * scale;
   // Trailing dividends can exceed a depressed year's earnings. Preserve the
   // observed opening yield, but do not extrapolate borrowing for dividends.
@@ -222,16 +235,16 @@ export type Close = { phase: 'inception' } |
   { phase: 'trading'; prior: Quote; priorDeflator: number; histories: CountryYear[][] };
 
 export function closeMarket(
-  opening: Close, rows: Omit<CountryYear, 'stock'>[], weights: number[], deflator: number, settings: Multiple[],
+  opening: Close, rows: Omit<CountryYear, 'stock'>[], weights: number[], deflator: number, settings: Multiple[], paidOut = false,
 ) {
   const before: CountryQuote[] = [];
   const quotes = rows.map((r, i) => {
     const p = settings[i]!;
-    if (opening.phase === 'inception') return openingQuote(p);
+    if (opening.phase === 'inception') return openingQuote(p, paidOut);
     const history = opening.histories[i]!;
     const prev = history.at(-1)!;
     before.push(prev.stock);
-    return countryQuote(r.issuer, prev.issuer, history[0]!.issuer, prev.stock, deflator, opening.priorDeflator, p);
+    return countryQuote(r.issuer, prev.issuer, history[0]!.issuer, prev.stock, deflator, opening.priorDeflator, p, paidOut);
   });
   // Independently aggregate the actual constituents. A P/E is the
   // inverse of the weighted earnings yield. The trailing distribution

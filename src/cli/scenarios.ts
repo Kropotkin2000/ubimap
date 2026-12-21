@@ -11,7 +11,7 @@ import { FIRST_YEAR, LAST_YEAR } from '../model/horizon';
 import type { Params } from '../model/params';
 import type { SimulationResult } from '../model';
 
-type PkChoice = Pick<Params, 'framework' | 'ownersSpending' | 'ubiPolicy'>;
+type PkChoice = Pick<Params, 'framework' | 'ownersSpending'>;
 /** A run that stopped part-way still shows the years it finished. The error is thrown again by the caller. */
 export function completed(run: () => SimulationResult): { result: SimulationResult; failure?: Error & { stopped: { year: number } } } {
   try {
@@ -43,7 +43,6 @@ export function options(command: 'run' | 'trace') {
       shock: { type: 'string' },
       csv: { type: 'boolean' },
       pk: { type: 'boolean' },
-      'full-use': { type: 'boolean' },
       owners: { type: 'string' },
     },
   });
@@ -74,15 +73,15 @@ export function options(command: 'run' | 'trace') {
   if ((values.rates || values.shock) && rates.mode === 'neutral') {
     throw new Error('Use --rates 1979, 2000, 2007 or 2022 and optionally --shock 2027–2100');
   }
-  if ((values['full-use'] || values.owners !== undefined) && !values.pk) throw new Error('--full-use and --owners need --pk');
+  if (values.owners !== undefined && !values.pk) throw new Error('--owners needs --pk');
   const owners = Number(values.owners ?? 0);
   if (!(owners >= 0 && owners <= 1)) throw new RangeError('Choose --owners from 0 to 1');
-  const framework: PkChoice = { framework: values.pk ? 'pk' : 'original', ownersSpending: owners, ubiPolicy: values['full-use'] ? 'fullUse' : 'surplus' };
+  const framework: PkChoice = { framework: values.pk ? 'pk' : 'original', ownersSpending: owners };
   return { entry, pace: values.pace as Pace, rates, toggles, efficiency, year, country, investment, csv: !!values.csv, framework };
 }
 
 export function runScenario(pace: Pace, toggles: Toggles, rates: RatePlan = { mode: 'neutral' }, efficiency = FOOD_EFFICIENCY, entry?: ListingRule,
-  framework: PkChoice = { framework: 'original', ownersSpending: 0, ubiPolicy: 'surplus' }) {
+  framework: PkChoice = { framework: 'original', ownersSpending: 0 }) {
   const dataset = JSON.parse(readFileSync(join(DATA_DIR, 'build/dataset.json'), 'utf8')) as Dataset & { geo: Record<string, GeoPoint> };
   const params = makeParams(pace, toggles, { rates, ...framework });
   if (entry) params.equity = { ...params.equity, ...entry };

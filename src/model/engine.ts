@@ -83,7 +83,7 @@ import { remainingTrend } from './growth';
 import { capability, technology, researchGain } from './technology';
 import { populationPath } from './population';
 import { householdEnergy } from './work';
-import { advanceLabor, initialLabor, jobAccount } from './employment';
+import { advanceLabor, initialLabor, jobAccount, moveToWork } from './employment';
 import { makeParams, checkParams, type Params } from './params';
 import type { CountryInput, CountryYear, EnergyAccount, Good, IncomeBySource, RevenueBySource, SimulationResult, WorldYear } from './types';
 import { NO_PROGRAM, stepUbiProgram, ubiPayoutFraction, type UbiProgram, type UbiRule } from './ubi-program';
@@ -363,7 +363,6 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
   const owners0 = each(() => 0);
   /** States that issue their own money always pay their obligations. */
   const issuer = each((c) => pk && ownCurrency(c.iso3));
-  const fullUse = pk && P.ubiPolicy === 'fullUse';
   /** Share of people with a job who had work last year. */
   const hiredShare = each(() => 1);
   const bankLoans = each(() => 0);
@@ -371,6 +370,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
   /** Demand for each country's general output in the years firms remember, oldest first.
    * They remember as long as job seekers do. Before 2026 it follows the opening trend. */
   const memory = Math.round(P.offerYears);
+  const meanGrowth = (past: number[]) => past.slice(1).reduce((s, x, k) => s + x / at(past, k) - 1, 0) / memory;
   const demandPast = each((c, i) => Array.from({ length: memory + 1 }, (_, k) => at(grossOutput0, i) / (1 + c.growth) ** (memory + 1 - k)));
   /** Last year's pay for one task, and what an office task would pay with no machine to compare. */
   let lastPay: { office: number[]; physical: number[]; officeAlone: number[] } | undefined;
@@ -380,10 +380,12 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     try {
     const borrowing = creditPath[dt]!;
     const extraCost = borrowing.treasury + borrowing.spread;
-    const requiredReturn = P.requiredReturn + extraCost;
-    const hurdle = extraCost ? baseHurdle.map((r) => r + extraCost) : baseHurdle;
+    const lending = extraCost ? baseHurdle.map((r) => r + extraCost) : baseHurdle;
+    // 'pk': no order has to earn a return. A cost is wear, upkeep, power and materials.
+    const requiredReturn = pk ? 0 : P.requiredReturn + extraCost;
+    const hurdle = pk ? each(() => 0) : lending;
     const incrementalClaims = claims.map(position);
-    const foreignBids = prospects(histories.map((r) => r.at(-1)), incrementalClaims, hurdle, P.requiredReturn, externalDepth);
+    const foreignBids = prospects(histories.map((r) => r.at(-1)), incrementalClaims, lending, P.requiredReturn, externalDepth);
     const valuations = borrowing.valuation ? baseValuations.map((v) => reprice(v, borrowing.valuation)) : baseValuations;
     const { circuits, imported, domestic, transmitted, hosted, remoteSource, foreign: abroad, loss,
       plannedExports, plannedRemote, plannedLoss } = network.opening();
@@ -473,7 +475,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       return age * Math.pow(Math.max(1, at(realPc, i) / (countries[inputs[i]!.iso3]![0]?.realConsumptionPerPerson ?? at(baseRealPc, i))), P.serviceIncomeElasticity);
     });
     const limits = each((c, i) => financingLimit(c, at(debt, i), countries[c.iso3]!.at(-1)?.gdp ?? c.gdp, dt, P, borrowing.coupon));
-    const jobs = each((c, i) => jobAccount(c, at(labor, i), at(potential, i), P.jobChoice, P.trainingExposure));
+    // 'pk': a person does the same tasks in a year whichever kind they came from and however new they are.
+    const jobs = each((c, i) => jobAccount(c, at(labor, i), at(potential, i), pk ? Infinity : P.jobChoice, pk ? 0 : P.trainingExposure));
     const laborForce = jobs.map((x) => x.potential - x.inactive);
     const employed = jobs.map((x) => x.employed);
     const thinkerShare = labor.map(({ people }) => people.office / (people.office + people.physical));
@@ -581,7 +584,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       at(thinkers, i), at(thinkers0, i), at(allHands, i), at(nameplateScale, i),
       at(payrollWeight, i), P.taskSubstitution, a, at(thinkingTasks, i), at(importCost, i),
     )), fullSupply);
-    const computeValue = fullCompute.price * (1 - ipShare) * 1e6 / P.computeTwhPerGw / kwPerAiWorker;
+    // 'pk': a kWh of computing is worth the output its office tasks let through,
+    // the same measure as a kWh of ordinary production.
+    const computeValue = fullShift ? (installedCompute > 0 ? total(each((_, i) => at(fullShift.ai, i) / at(needOffice, i))) / installedCompute : 0) :
+      fullCompute.price * (1 - ipShare) * 1e6 / P.computeTwhPerGw / kwPerAiWorker;
     const offerVolume = each((_, i) => ({
       primary: at(conventional, i).production * at(legacyRel, i),
       expansion: at(miningWanted, i) * at(newRel, i),
@@ -661,7 +667,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const hands = kindWork(at(plant!.robotTasks, i), at(makers, i), at(needPhysical, i), at(physicalTasks, i), q);
       return { q, office, hands, aiBill: pkAiPrice * at(importCost, i) * office.byMachine };
     });
-    const expectedUse = dt && !fullUse ? Math.min(1, pressure) : 1;
+    const expectedUse = 1;
     const expectedWork = plant ? workAt(expectedUse) : undefined;
     const physical = each((_, i) => expectedWork ? at(expectedWork, i).hands.mix : physicalMix(i, at(utilisation, i)));
     const physicalWork = each((_, i) => at(physical, i).effective / at(makers0, i));
@@ -836,16 +842,13 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const trendFactor = remainingTrend(dt, P.trendHalfLife);
     // 'pk': firms expect last year's demand to grow as it has on average
     // over the years they remember.
-    const salesGrowth = each((_, i) => {
-      const past = at(demandPast, i);
-      return past.slice(1).reduce((s, x, k) => s + x / at(past, k) - 1, 0) / memory;
-    });
+    const salesGrowth = demandPast.map(meanGrowth);
     const expectedSales = each((_, i) => at(demandPast, i).at(-1)! * (1 + at(salesGrowth, i)));
     const structuresPlan = each((c, i) => {
-      // Buildings for those sales, ordered as his builders already order.
+      // Buildings for those sales, ordered as his builders already order, with no return required.
       if (pk) return buildingPlan(at(structures, i), at(pending, i).structures,
         at(structures, i) * at(expectedSales, i) / at(buildings, i), at(salesGrowth, i),
-        leadTime('structures', at(factors, i), P), P, at(annualWear, i));
+        leadTime('structures', at(factors, i), P), { ...P, requiredReturn }, at(annualWear, i));
       // The starting capital pipeline reflects observed historical growth.
       // Later builders can observe the change in labor supply to date.
       const working = at(demographics, i);
@@ -1172,7 +1175,9 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         retirementNeed.push(Math.max(0, Math.min(at(fossilUse, i), at(grid, i).thermal + at(grid, i).coalPlant + at(fuelRun.country, i).oil.plant * wearFactor) - needed));
         return q;
       });
-      const award = siteGrid(inputs, energySources, grid, proposals, growthNeed, retirementNeed, thermalRoom, savedFuel, powerBid);
+      const award = siteGrid(inputs, energySources, grid, proposals, growthNeed, retirementNeed, thermalRoom, savedFuel,
+        // 'pk': power that is needed is ordered, cheapest first, whatever a kWh would earn.
+        pk ? undefined : powerBid);
       return { robotWant, foodOffers, award, growthNeed, proposals, throughput, incremental, coreLoad, robotCapital, lithium, values: projects, generation };
     };
     const startingMenu = menus(siteMarket(inputs, grid, openings, P, activity));
@@ -1303,13 +1308,23 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const supply = Math.min(at(forGrowth, i), gridOutput(q));
       const expectedFill = forecast[i]!.fill;
       const room = surplus + supply * expectedFill;
-      const supported = allocateProjects(q, at(values, i), 'twh', room, (x) => incremental(x, i, expectedFill));
+      // 'pk': where power is short it goes first to computing, if an AI worker does a task
+      // on less energy than a robot: running plants give way to it, as they do when power is
+      // shared out. Every other order that needs power is cut in the same share.
+      const supported = pk ? scaleOrder(q, 1) : allocateProjects(q, at(values, i), 'twh', room, (x) => incremental(x, i, expectedFill));
+      if (pk) {
+        const first = kwNext * P.computeTwhPerGw * 1000 < P.robotKwhPerYear / robotWork ? q.compute : 0;
+        const rest = { ...q, compute: q.compute - first };
+        const share = supportedShare((f) => incremental(rest, i, f * expectedFill), room - first * P.computeTwhPerGw * expectedFill);
+        for (const key of productive) if (at(values, i)[key].twh > 0) supported[key] = q[key] * share;
+        supported.compute = first + rest.compute * share;
+      }
       const existing = at(energyUse, i).demand;
       const basicIndustry = at(productionEnergy0, i) * at(pop, i) / inputs[i]!.pop * at(industryLoad, i).efficiency * P.essential.industry;
       const exchangeable = Math.max(0, existing.production - basicIndustry);
       const full = { ...q };
       for (const key of productive) q[key] = supported[key];
-      if (exchangeable > 0 && load > 0 && productive.some((k) => q[k] < full[k]) && at(utilisation, i) > 0) {
+      if (!pk && exchangeable > 0 && load > 0 && productive.some((k) => q[k] < full[k]) && at(utilisation, i) > 0) {
         const hours = at(utilisation, i), powered = at(energyUse, i).powered;
         const net = 1 - at(machineRate, i);
         const fleet = at(physical, i), load = at(throughput, i);
@@ -1418,10 +1433,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       // capacity is full and private spending is cut back in proportion.
       // In 2026 output is the opening output, and level instead scales the
       // opening private spending that owners' propensities are fitted to.
-      // Under 'fullUse' capacity is always sold: below one, level is instead
-      // the UBI that own-currency states add, shared by capacity.
-      const sold = plant ? workAt(dt && !fullUse ? Math.min(1, level) : 1) : undefined;
-      const extraUbi = each((_, i) => fullUse && dt && level < 1 && at(issuer, i) ? (1 / level - 1) * at(capacity, i) : 0);
+      // Capacity is always sold: below one, level is instead the UBI that
+      // own-currency states add to bring sales up to it, shared by capacity.
+      const sold = plant ? workAt(1) : undefined;
+      const extraUbi = each((_, i) => dt && level < 1 && at(issuer, i) ? (1 / level - 1) * at(capacity, i) : 0);
       const paidNow = sold ? payAt(sold) : undefined;
       const ration = dt ? Math.min(1, 1 / level) : 1;
       const metalBids = paidNow ? paidNow.map((x) => x.bid) : materialBids;
@@ -1548,7 +1563,9 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           // UBI and the public budget are spent in full, take-home pay at a
           // fixed share. Owners spend what they spent per head in 2026, and
           // a share of any rise since then in what is paid out to them.
-          const tau = tauO * h, keep = h * (1 - tauO), rate = at(payout, i) * P.ubiShareOfSurplus;
+          // A state with its own money pays UBI by one rule, the one above. The others share out a surplus.
+          const own = at(issuer, i), room = own ? Infinity : limit.limit;
+          const tau = tauO * h, keep = h * (1 - tauO), rate = own ? 0 : at(payout, i) * P.ubiShareOfSurplus;
           const takeHome = inc.human - wagesTax.personal - tauO * (inc.human - wagesTax.covered);
           const wear = at(retirements, i).machines + at(retirements, i).business;
           const earnings = inc.structures + inc.robots + inc.ai + inc.makers + natural + at(processingSales, i) -
@@ -1556,7 +1573,6 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           const abroad = inc.foreign - rev.foreignIncome - rev.sovereignFund;
           const distributed = at(payoutRatio, i) * Math.max(0, earnings + abroad);
           const other = (inc.food + inc.fuel + inc.sites + inc.mineral - natural - at(processingSales, i) + inc.experience) * (1 - tauO);
-          const own = at(issuer, i), room = own ? Infinity : limit.limit;
           if (!dt) {
             // Fit 2026 to the opening spending. Investment is no longer cut
             // to fit saving, so one world factor on private spending lets
@@ -1616,7 +1632,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         borrowed.push(allocation.borrowed);
         savings.push(pk ? y + at(pooling, i) - cons : Math.max(0, y + at(pooling, i) - cons));
         publicSpending.push(obligations);
-        potential.push(P.ubiShareOfSurplus * surplus);
+        potential.push(at(issuer, i) ? 0 : P.ubiShareOfSurplus * surplus);
       }
 
       // UBI: each country's own, or one amount per person across a pooling bloc
@@ -2010,7 +2026,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         gridOrders: at(forecast, i).grid,
         newSupplyYears: at(market, i).years ?? 1,
         newSupplyCarryPerMwh: (at(market, i).carry ?? 0) * 1000,
-        projectReturn: at(hurdle, i),
+        projectReturn: at(lending, i),
         scarcityPerMwh: at(market, i).scarcity * 1000,
         newSupplyCapitalPerKwh: at(market, i).purchase,
       };
@@ -2046,6 +2062,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             payPerTask: { office: pay.payOffice / at(tasksPerOffice, i), physical: pay.payHands / at(tasksPerHand, i) },
             top: pay.top, share: { office: at(wageShare.office, i), physical: at(wageShare.physical, i) },
             aiBill: w.aiBill, profit: inc.structures,
+            power: { needed: at(growthNeed, i), sited: at(forGrowth, i) }, short: { office: 0, physical: 0 },
             expectedOutput: planned.q, expectedNet: planned.q - planned.aiBill,
             ownCurrency: at(issuer, i), extraUbi: at(ev.extraUbi, i), atWork: at(atWork, i),
             wageSpending: at(wageSpending, i), ownersBase: account.ownersBase, ownersIncome: account.ownersIncome,
@@ -2163,7 +2180,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const { index, closed } = closeMarket(dt === 0 ? { phase: 'inception' } : {
       phase: 'trading', histories, prior: world[dt - 1]!.stock,
       priorDeflator: histories[dollar]?.[dt - 1]?.priceIndex ?? 1,
-    }, marketRows, weights, yearRows[dollar]?.priceIndex ?? 1, valuations);
+    }, marketRows, weights, yearRows[dollar]?.priceIndex ?? 1, valuations, pk);
     // Each country's broad-market price tracks the value of its new
     // external equity claims. Translate real USD back into the general
     // good before pooling gains. Starting claims remain in the calibrated
@@ -2175,7 +2192,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const residual = Math.max(0, first.business.earnings + first.foreignIncome);
       const prior = histories[i]!.at(-1)?.stock.price ?? r.stock.price;
       return {
-        stock: at(equityFinancing, i), rate: at(hurdle, i),
+        stock: at(equityFinancing, i), rate: at(lending, i),
         relative: r.stock.price / prior * usdChange,
         value: residual * at(baseValuations, i).pe * r.stock.capitalization * dollarPrice,
       };
@@ -2341,13 +2358,23 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       productivity[i] = at(productivity, i) * Math.exp(at(trendProductivity, i) * trendFactor + research * (0.4 + 0.6 * c.readiness) + catchUp);
       machineShare[i] = Math.min(1, Math.max(0, (inc.robots + inc.ai + inc.makers) / at(ev.gni, i)));
       const history = countries[c.iso3]!;
-      labor[i] = advanceLabor(c, at(labor, i), row, history[0]!, history[dt - 1], P);
-      if (row.pk) {
+      if (!row.pk || !plant) labor[i] = advanceLabor(c, at(labor, i), row, history[0]!, history[dt - 1], P);
+      else {
         hiredShare[i] = (row.pk.hired.office + row.pk.hired.physical) / row.jobs.employed;
         bankLoans[i] = at(bankLoans, i) + row.pk.newLoans - row.pk.repaid;
         deposits[i] = at(deposits, i) + row.pk.unspent;
         at(demandPast, i).shift();
         at(demandPast, i).push(row.pk.demand);
+        // People needed for what firms now expect to sell in the buildings they have,
+        // beside the machines they have, less the people each kind has.
+        const q = Math.min(row.pk.demand * (1 + meanGrowth(at(demandPast, i))), at(buildings, i));
+        const short = (machine: number, human: number, need: number, tasks: number, perPerson: number) =>
+          (kindWork(machine, human, need, tasks, q).byPeople - human) / perPerson / at(potential, i);
+        row.pk.short = {
+          office: short(at(plant.ai, i), at(thinkers, i), at(needOffice, i), at(thinkingTasks, i), at(tasksPerOffice, i)),
+          physical: short(at(plant.robotTasks, i), at(makers, i), at(needPhysical, i), at(physicalTasks, i), at(tasksPerHand, i)),
+        };
+        labor[i] = moveToWork(c, at(labor, i), row.pk.short);
       }
 
       physicalBefore[i] = at(physical, i).machineShare;
