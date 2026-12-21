@@ -58,6 +58,29 @@ function accelerate(history: Sample[], fallback: Float64Array) {
   return result;
 }
 
+/** Finds where a quantity that falls with the level crosses zero: ever longer steps until it changes sign, then
+ * the false position between the two sides. The rest of the market moves a little meanwhile, so a side that
+ * turns out wrong is dropped. */
+export class LevelSearch {
+  private low?: { x: number; y: number };
+  private high?: { x: number; y: number };
+  private stride = 0;
+  private last = 0;
+  /** Step from the level `x` where the miss was `y`: above zero the level has to rise. */
+  next(x: number, y: number) {
+    const side = Math.sign(y), here = { x, y }, again = side === this.last;
+    this.last = side;
+    if (side > 0) { this.low = here; if (this.high && again) this.high.y /= 2; } else { this.high = here; if (this.low && again) this.low.y /= 2; }
+    if (this.low && this.high && this.low.x < this.high.x && this.high.x - this.low.x > 1e-13) {
+      const { low, high } = this;
+      return (low.x * high.y - high.x * low.y) / (high.y - low.y) - x;
+    }
+    if (side > 0) this.high = undefined; else this.low = undefined;
+    this.stride = again && this.stride ? 2 * this.stride : Math.abs(y);
+    return side * Math.min(this.stride, 1);
+  }
+}
+
 export class MarketSolver {
   private mode: Mode = { phase: 'starting' };
   get phase() { return this.mode.phase; }
@@ -92,6 +115,16 @@ export class MarketSolver {
         if (fraction < 2 ** -32) throw reason;
         this.mode = { phase: 'backtracking', fraction };
         trial = trial.map((x, i) => point[i]! + (x - point[i]!) / 2);
+      }
+    }
+  }
+
+  /** One plain step of a given length, with no extrapolation. */
+  damp<T>(point: Float64Array, delta: Float64Array, share: number, evaluate: (v: Float64Array) => T): T {
+    this.mode = { phase: 'starting' };
+    for (let s = share; ; s /= 2) {
+      try { return evaluate(point.map((x, i) => x + s * delta[i]!)); } catch (reason) {
+        if (!(reason instanceof InfeasibleTrial) || s < 2 ** -32) throw reason;
       }
     }
   }

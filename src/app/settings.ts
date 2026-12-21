@@ -10,11 +10,11 @@ import { LEVERS, LEVER_KEYS, NEW_ONLY, ORIGINAL_ONLY, standard, TOGGLE_KEYS, typ
 // The new model's own choices come first. Its tab replaces nothing in the original.
 const sections = {
   events: { name: 'What if…', sliders: ['diet'] },
-  public: { name: 'UBI & tax', sliders: ['guarantee', 'leave', 'owners', 'passOn', 'refuse', 'payout', 'tax', 'trigger', 'services'] },
+  public: { name: 'UBI & tax', sliders: ['fixedUbi', 'guarantee', 'leave', 'owners', 'enough', 'refuse', 'payout', 'tax', 'trigger', 'services'] },
   work: { name: 'Jobs & pay', sliders: ['ceiling', 'complement', 'offers', 'choice', 'mobility', 'training', 'hours', 'participation'] },
   energy: { name: 'Electricity', sliders: ['solar', 'wind', 'leases', 'terminals', 'plantLand', 'localHeat', 'reflection', 'geothermal', 'upgrade', 'otherLi', 'cellCost'] },
   build: { name: 'Construction', sliders: ['labor', 'build', 'ore', 'restart', 'outlook'] },
-  finance: { name: 'Markets', sliders: ['flows', 'entrants', 'discount'] },
+  finance: { name: 'Markets', sliders: ['passOn', 'interest', 'flows', 'entrants', 'discount'] },
 } as const satisfies Record<string, { name: string; sliders: readonly Lever[] }>;
 
 export type Topic = keyof typeof sections;
@@ -28,16 +28,19 @@ export function settingsTarget(current: Topic, key: string): Topic {
 }
 
 export function changedSettings(s: Scenario, group: Topic) {
-  const switches = group === 'events' ? TOGGLE_KEYS.filter((k) => s.toggles[k]).length : (group === 'public' && s.framework === 'pk' ? Number(s.euroBacked) + Number(!!s.guaranteedBy) + Number(s.levyAtSource) : 0);
+  const switches = group === 'events' ? TOGGLE_KEYS.filter((k) => s.toggles[k]).length : (group === 'public' && s.framework === 'pk' ? Number(s.euroBacked) + Number(s.stateUbi !== 'fill') + Number(!!s.guaranteedBy) + Number(s.levyAtSource) : 0);
   return switches + sections[group].sliders.filter((k) => s.policy[k] !== LEVERS[k].initial).length +
     Number(group === 'finance' && s.rates.mode === 'historical') + Number(group === 'finance' && s.listingBasis !== 'investment');
 }
 
 const hints: Record<Lever, string> = {
-  owners: 'Nobody knows how much of the profit from machines their owners will spend. At 0% they spend as much as in 2026 and save the rest. At 100% they spend every extra dollar paid out to them.',
-  passOn: 'When machines cut costs, competition can force prices down. At 0% owners keep the saving as profit. At 100% prices fall by the whole saving per person in the workforce. Pay for work no machine can do then buys more, and debts weigh more. People without work gain nothing from it, as they have no pay.',
+  owners: 'How much of a rise in what is paid out to them owners spend at once. At 0% they save it all. Either way they spend the same share of their wealth every year as in 2026, so they spend more as they get richer.',
+  passOn: 'Firms set prices by adding a margin to their costs. At 100% prices fall as fast as costs do, pay for work no machine can do buys more, and debts get harder to pay. At 0% prices ignore costs and owners keep the whole saving.',
+  fixedUbi: 'The same for everyone in a country, paid with new money by every state that issues its own. It phases in once enough work is automated. A country pays less where its imports would exceed what foreigners lend.',
+  enough: 'Yearly spending per person at which people stop buying more, compared with the US average in 2026. They save the rest. A state does not add UBI that would only be saved. Nobody knows where this lies.',
+  interest: 'What states pay on their debt and firms pay their banks, once old debt has been renewed. A higher rate makes machines dearer, leaves firms able to borrow less, and pays more to people who hold savings.',
   refuse: 'People get the UBI with or without a job, so they can turn down poor pay. At 100% a job must pay at least as much as the UBI. At 0% people take any pay that covers food. Nobody knows where people would draw the line.',
-  guarantee: 'The state makes sure everyone together gets at least this share of what the country earns before housing. It pays part of it anyway when output would go unsold. Owners are taxed for the rest, up to all they receive. It phases in once enough work is automated.',
+  guarantee: 'The state makes sure everyone together gets at least this share of what the country earns before housing. UBI it pays anyway counts towards it. Owners are taxed for the rest, up to all they receive. It phases in once enough work is automated.',
   leave: 'How many owners would leave a country that taxed away everything they get there. Fewer leave when it takes less. They go where owners are taxed least. Plants and data centres that stand cannot move. Nobody knows how many would go.',
   payout: 'The available surplus excludes public services and interest. UBI rises only after rollout begins.',
   tax: 'Applies to machine income after replacement costs. Collection varies by country.',
@@ -103,6 +106,14 @@ function euroControl() {
   return `<div class="switches" id="euro-control"><label><span>Euro states can borrow whatever they need<small>The central bank stands behind their debt. Without it they keep to borrowing limits, pay UBI only from a surplus and rely on other countries to buy what they make.</small></span><input type="checkbox" name="euroBacked" /></label></div>`;
 }
 
+function stateControl() {
+  return `<div class="credit-control" id="state-control">
+    <label for="s-state">What UBI do states pay with new money?</label>
+    <select id="s-state" name="state"><option value="fill">Enough to sell all that can be made</option>
+    <option value="fixed">A fixed amount</option><option value="none">None</option></select>
+    <small>Only states that issue their own money can do this. With a fixed amount or none, sales can fall short of what could be made. Firms then lay people off and order less, and there can be a depression.</small></div>`;
+}
+
 function levyControls() {
   const names = COUNTRIES.slice().sort((a, b) => a.name.localeCompare(b.name));
   return `<div class="credit-control" id="levy-control">
@@ -128,7 +139,7 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
   for (const k of topics) {
     if (k === 'events') continue;
     pages.insertAdjacentHTML('beforeend', `<div id="set-${k}" role="tabpanel" aria-labelledby="tab-${k}">
-      ${k === 'finance' ? rateControls() : ''}${k === 'public' ? euroControl() + levyControls() : ''}${sections[k].sliders.map((key) => (key === 'entrants' ? entryControls() : '') + slider(key)).join('')}</div>`);
+      ${k === 'finance' ? rateControls() : ''}${k === 'public' ? stateControl() + euroControl() + levyControls() : ''}${sections[k].sliders.map((key) => (key === 'entrants' ? entryControls() : '') + slider(key)).join('')}</div>`);
   }
 
   function display(group: Topic) {
@@ -160,6 +171,7 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
     const changed = standard(getScenario().pace);
     changed.framework = getScenario().framework;
     changed.euroBacked = field('euroBacked').checked;
+    changed.stateUbi = field('state').value as Scenario['stateUbi'];
     changed.guaranteedBy = field('by').value;
     changed.levyAtSource = field('levy').value === 'source';
     for (const key of TOGGLE_KEYS) changed.toggles[key] = field(key).checked;
@@ -176,10 +188,12 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
     entry.closest<HTMLElement>('.credit-control')!.hidden = pk;
     $('#euro-control').hidden = !pk;
     $('#levy-control').hidden = !pk;
+    $('#state-control').hidden = !pk;
+    if (pk) field('fixedUbi').closest<HTMLElement>('.lever')!.hidden = s.stateUbi !== 'fixed';
     field('aiPremium').closest('label')!.hidden = pk;
     $('label[for="s-offers"]').textContent = pk ? 'Years of sales firms look back on' : LEVERS.offers.title;
     $('#hint-offers').textContent = pk ? 'Firms expect sales to grow as they have on average over these years, and order buildings and machines for that.' : hints.offers;
-    $('#hint-payout').textContent = pk ? 'Only for states without their own money. The others pay the UBI that lets everything their country makes be sold.' : hints.payout;
+    $('#hint-payout').textContent = pk ? 'Only for states without their own money. What the others pay is set above.' : hints.payout;
     field('flows').min = pk ? '30' : String(LEVERS.flows.min);
     $('#hint-flows').textContent = pk ? 'How much foreigners lend a country each year for what it buys beyond its own earnings. At 100% it is what the original model estimates. A country that wants more sees its currency fall and its prices rise.' : hints.flows;
     field('entrants').parentElement!.hidden = pk || s.listingBasis === 'steady';
@@ -202,6 +216,7 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
       const label = key === 'discount' ? (value > 0 ? '+' : '') + input.value + ' pp'
         : key === 'offers' ? input.value + (value === 1 ? ' year' : ' years')
         : key === 'entrants' && !records ? (value / 100).toFixed(2) + '%'
+        : key === 'enough' ? input.value + '×'
         : key === 'complement' ? (value / 100).toFixed(2)
         : ['hours', 'participation', 'ore', 'upgrade'].includes(key) ? (value / 100).toFixed(2) + '%' : input.value + '%';
       $<HTMLOutputElement>(`output[for="s-${key}"]`).value = label;
@@ -212,6 +227,7 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
   function populate(s: Scenario) {
     for (const key of TOGGLE_KEYS) field(key).checked = s.toggles[key];
     field('euroBacked').checked = s.euroBacked;
+    field('state').value = s.stateUbi;
     field('by').value = s.guaranteedBy;
     field('levy').value = s.levyAtSource ? 'source' : '';
     for (const key of LEVER_KEYS) field(key).valueAsNumber = s.policy[key];

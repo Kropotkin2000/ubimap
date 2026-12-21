@@ -123,13 +123,13 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       const invested = sum(rows.map((r) => r.investment)), unspent = sum(rows.map((r) => r.savings));
       if (Math.abs(unspent - invested) > 1e-5 * worldGdp) err('savings', year, 'world saving differs from world investment');
       const sold = sum(rows.map((r) => r.grossGeneralOutput)), capacity = sum(rows.map((r) => r.capacity ?? NaN));
-      const slack = rows.find((r) => !r.pk!.ownCurrency)?.utilisation ?? 1;
+      const slack = rows[0]!.utilisation ?? 1, filling = P.stateUbi === 'fill';
       const use = world.utilisation ?? NaN, excess = world.excessDemand ?? NaN;
       if (!(use > 0 && use <= 1 + REL_TOL) || Math.abs(use * capacity - sold) > REL_TOL * sold ||
           !(excess >= -1e-5 * worldGdp) || (use < 1 - 1e-5 && excess > 1e-5 * worldGdp) ||
-          rows.some((r) => !(Math.abs((r.utilisation ?? NaN) - (r.pk!.ownCurrency ? 1 : slack)) <= REL_TOL) || !(Math.abs(r.grossGeneralOutput - r.utilisation! * (r.capacity ?? NaN)) <= REL_TOL * r.grossGeneralOutput) ||
-            // Output is left unsold only once every state that could buy it is at the limit of what foreigners lend.
-            (slack < 1 && r.pk!.ownCurrency && Math.abs(r.currentAccount - Math.min(0, r.foreignIncome) + r.pk!.lent) > 1e-5 * r.gni))) {
+          rows.some((r) => !(Math.abs((r.utilisation ?? NaN) - slack) <= REL_TOL) || !(Math.abs(r.grossGeneralOutput - r.utilisation! * (r.capacity ?? NaN)) <= REL_TOL * r.grossGeneralOutput) ||
+            // Where states fill the gap, output is left unsold only once each is at the limit of what foreigners lend, or its people have enough.
+            (filling && slack < 1 - 1e-5 && r.pk!.ownCurrency && !r.pk!.satisfied && Math.abs(r.currentAccount - Math.min(0, r.foreignIncome) + r.pk!.lent) > 1e-5 * r.gni))) {
         err('market-clearing', year, 'general output is not what was sold, or was left unsold where a state could still have it bought');
       }
     }
@@ -377,9 +377,9 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
         // can do, raised to what people work for as far as sales cover it, and goes to those hired.
         const kind = (role: 'office' | 'physical', tasks: number, heads: number, schedule: number, paid: number) => {
           const needed = k.need[role] * r.grossGeneralOutput, share = k.byPeople[role] / k.available[role];
-          const open = k.byPeople[role] > 0 ? (tasks * needed - k.byMachine[role]) / k.byPeople[role] : 0, normal = k.share[role] * k.top[role];
-          const offered = Math.max(open * k.beside[role] + (1 - open) * normal, k.least[role]);
-          const rule = offered + k.afforded * Math.max(0, k.floor[role] - offered) + (k.payGain - 1) * (1 - open) * normal;
+          const open = k.byPeople[role] > 0 ? (tasks * needed - k.byMachine[role]) / k.byPeople[role] : 0, normal = k.share[role] * k.realPay * k.top[role];
+          const offered = Math.max(open * k.beside[role] + (1 - open) * normal * k.payGain, k.least[role]);
+          const rule = offered + k.afforded * Math.max(0, k.floor[role] - offered);
           return close(k.byPeople[role] + k.byMachine[role], needed) && k.byMachine[role] <= tasks * needed * (1 + REL_TOL) + 1e-9 &&
             k.byMachine[role] >= 0 && k.byPeople[role] >= 0 && share <= 1 + REL_TOL && close(k.hired[role], share * heads) &&
             close(paid / schedule, rule) && k.beside[role] <= normal * (1 + REL_TOL) && (t > 0 || close(k.top[role], schedule * r.grossGeneralOutput * r.afterLeases / heads / (k.need[role] * r.grossGeneralOutput / k.available[role])));
@@ -674,8 +674,8 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
         // 'pk': people and owners cannot spend more than they wanted, loans
         // cover what kept profit does not, and both stocks move by flows.
         const last = result.countries[iso3]![t - 1];
-        const loans = last ? (last.bankLoans! + last.pk!.newLoans - last.pk!.repaid) / k.priceChange : 0;
-        const held = last ? (last.deposits! + last.pk!.unspent - k.abroad) / k.priceChange + k.abroad : r.budget.debt;
+        const loans = last ? (last.bankLoans! + last.pk!.newLoans - last.pk!.repaid - last.pk!.lost) / k.priceChange : r.bankLoans!;
+        const held = last ? (last.deposits! + last.pk!.unspent - last.pk!.lost - k.abroad) / k.priceChange + k.abroad : r.budget.debt + r.bankLoans!;
         const scale = Math.max(1, r.gni);
         // Every asset is someone's debt, and every surplus someone's deficit.
         const owed = r.bankLoans! + r.budget.debt + k.abroad, own = r.deposits! + k.stateCash;
@@ -688,7 +688,11 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
         }
         if (Math.abs(r.bankLoans! - loans) > REL_TOL * scale || Math.abs(r.deposits! - held) > REL_TOL * scale ||
             Math.abs(k.newLoans - Math.max(0, r.investment + k.repaid - k.retained)) > REL_TOL * scale ||
-            !(k.repaid >= 0 && k.repaid <= r.bankLoans! + REL_TOL * scale) ||
+            !(k.repaid >= 0 && k.lost >= 0 && k.repaid + k.lost <= r.bankLoans! + REL_TOL * scale) ||
+            // Firms that serve their debts lose none, and banks refuse orders only where firms already borrow all they can bear.
+            (k.lost > REL_TOL * scale && close(k.loanInterest, k.rate * r.bankLoans!)) || k.refused < -REL_TOL * scale ||
+            // What people have beyond enough is saved.
+            k.unbought < -REL_TOL * scale ||
             // Above full use every private purchase is filled in the same share, and none beyond it.
             !(k.filled >= 0 && k.filled <= k.capacityFilled && k.capacityFilled <= 1) ||
             // A country fills less than the rest of the world, or pays UBI from a deficit, only inside what foreigners lend.
@@ -696,8 +700,10 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
             Math.abs(k.privateSpending - k.filled * k.desiredSpending) > REL_TOL * scale ||
             Math.abs(r.investment - k.filled * k.wantedInvestment) > REL_TOL * scale ||
             k.demand < r.grossGeneralOutput * (1 - REL_TOL) || (k.capacityFilled === 1 && !close(k.demand, r.grossGeneralOutput)) ||
-            !(k.wageSpending > 0 && k.wageSpending <= 1 + REL_TOL && k.ownersBase >= 0) ||
-            (k.wageSpending < 1 - REL_TOL && result.countries[iso3]![0]!.pk!.ownersBase > REL_TOL * scale) ||
+            !(k.wageSpending > 0 && k.wageSpending <= 1 + REL_TOL && k.wealthSpending >= 0) ||
+            Math.abs(k.ownersBase - k.wealthSpending * k.wealth) > REL_TOL * scale ||
+            Math.abs(k.wealth - Math.max(0, r.business.operating + r.business.pending + r.deposits! - r.bankLoans!)) > REL_TOL * Math.max(scale, k.wealth) ||
+            !close(k.wealthSpending, result.countries[iso3]![0]!.pk!.wealthSpending) ||
             !close(k.wageSpending, result.countries[iso3]![0]!.pk!.wageSpending)) {
           err('saving', year, 'bank loans, deposits or owners\' spending do not move by their flows', iso3);
         }
@@ -750,14 +756,15 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
         const age = (1 + P.olderServicePremium * r.olderShare) / (1 + P.olderServicePremium * opening.olderShare);
         const serviceGrowth = Math.max(1, before.realConsumptionPerPerson / opening.realConsumptionPerPerson) ** P.serviceIncomeElasticity;
         const target = (opening.publicSpending - opening.budget.interest) * population * r.priceIndex * age * serviceGrowth + b.interest;
-        if (Math.abs(r.publicSpending - target) > cashTolerance) err('service-index', year, 'budget misses the indexed cost of public services', iso3);
+        if (Math.abs(r.publicSpending + (k?.unbought ?? 0) - target) > cashTolerance) err('service-index', year, 'budget misses the indexed cost of public services', iso3);
       }
       if (r.ubiPool - r.transfers - handout - levy > P.ubiShareOfSurplus * surplus + REL_TOL * r.gni ||
           Math.abs(r.ubiPool - r.ubiPerPerson * r.pop * r.priceIndex) > REL_TOL * r.gni) err('ubi-budget', year, 'real payments or net contribution do not reconcile', iso3);
       if (r.ubiPool < 0 || (!P.toggles.blocPooling && r.ubiPool - handout - levy > P.ubiShareOfSurplus * surplus * (1 + REL_TOL) + 1e-6 * r.gni)) {
         err('ubi-unfunded', year, `UBI ${r.ubiPool.toExponential(3)} exceeds ${P.ubiShareOfSurplus} of the budget surplus ${surplus.toExponential(3)}`, iso3);
       }
-      if (revenue > r.gni) err('revenue-exceeds-income', year, 'the state collects more than national income', iso3);
+      // 'pk': profit is taxed where it is made, before foreign owners take their part of it.
+      if (revenue > r.gni + (k ? r.crossBorder.paid : 0)) err('revenue-exceeds-income', year, 'the state collects more than national income', iso3);
       if (r.income.structures < 0) warn('negative-capital-income', year, 'fuel and metal bills exceed what buildings and equipment earn', iso3);
 
       if (t > 0) {

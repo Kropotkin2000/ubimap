@@ -22,15 +22,21 @@ export interface PublicAccount {
  * charge to avoid adding it twice. Countries with net interest income report
  * that as public revenue. Only new issuance is modeled as domestic financing.
  */
+/** The rate a state pays on its debt, which is also what banks charge firms in its country. */
+export function moneyRate(c: CountryInput, elapsed: number, p: Params, couponShift = 0) {
+  const policy = p.publicFinance;
+  const initialRate = c.publicDebtShare > 0 ? c.interestShare / c.publicDebtShare : 0;
+  const longRunRate = policy.realRate + (1 - c.fiscalCapacity) * policy.riskSpread;
+  const coupon = longRunRate + (initialRate - longRunRate) * Math.pow(0.5, elapsed / policy.refinancingHalfLife);
+  return Math.max(0, coupon + couponShift);
+}
+
 export function financingLimit(c: CountryInput, debt: number, lastGdp: number, elapsed: number, p: Params, couponShift = 0): FinancingLimit {
   const policy = p.publicFinance;
   const openingShare = c.publicDebtShare;
-  const initialRate = openingShare > 0 ? c.interestShare / openingShare : 0;
-  const longRunRate = policy.realRate + (1 - c.fiscalCapacity) * policy.riskSpread;
-  const coupon = longRunRate + (initialRate - longRunRate) * Math.pow(0.5, elapsed / policy.refinancingHalfLife);
   const ceiling = Math.max(openingShare, policy.stockCap * c.fiscalCapacity) * lastGdp;
   return {
-    interest: debt * Math.max(0, coupon + couponShift),
+    interest: debt * moneyRate(c, elapsed, p, couponShift),
     limit: Math.max(0, Math.min(ceiling - debt, policy.flowCap * Math.sqrt(c.fiscalCapacity) * lastGdp)),
   };
 }

@@ -39,9 +39,8 @@ export interface Params {
   framework: Framework;
   /** Share of the rise in owners' paid-out income since 2026 that they spend ('pk' only). A declared unknown. */
   ownersSpending: number;
-  /** Share of what machines save that firms pass on in lower prices ('pk' only). At 0 owners keep all
-   * of it. At 1 prices fall by all the savings per person in the workforce, which
-   * holds the margin on cost at its 2026 size when everyone has work no machine can do. A declared unknown. */
+  /** Share of a change in unit cost that firms pass on in prices ('pk' only). At 1 they add a fixed margin
+   * to cost. At 0 prices ignore cost and owners keep all that machines save. A declared unknown. */
   passThrough: number;
   /** Least yearly pay people work for, over the yearly UBI they get with or without a job ('pk' only). A declared unknown. */
   payAgainstUbi: number;
@@ -50,6 +49,13 @@ export interface Params {
   guaranteedUbi: number;
   /** The only country that guarantees it (ISO code), or '' for every country ('pk' only). */
   guaranteedBy: string;
+  /** What states that issue their own money pay out beside their taxes ('pk' only). 'fill': enough for people
+   * to buy all that can be made. 'fixed': `stateUbiShare` of 2026 income per person. 'none': nothing. A policy. */
+  stateUbi: 'fill' | 'fixed' | 'none';
+  stateUbiShare: number;
+  /** Yearly private spending per person at which people have enough and save the rest, over that of the
+   * US in 2026 ('pk' only). Keynes guessed four to eight times his own time's. A declared unknown. */
+  enough: number;
   /** Share of owners who would leave to escape a tax that took everything ('pk' only). Fewer leave when it
    * takes less: each goes once the tax saved is more than leaving costs them, and those costs are spread evenly. A declared unknown. */
   ownersMobile: number;
@@ -328,10 +334,13 @@ export interface Params {
 const BASE: Params = {
   framework: 'original',
   ownersSpending: 0,
-  passThrough: 0,
+  passThrough: 1,
   payAgainstUbi: 1,
   guaranteedUbi: 0,
   guaranteedBy: '',
+  stateUbi: 'fill',
+  stateUbiShare: 0.3,
+  enough: 8,
   ownersMobile: 0,
   levyAtSource: false,
   euroBacked: false,
@@ -553,6 +562,9 @@ export function checkParams(p: Params) {
   if (p.framework !== 'original' && p.framework !== 'pk') throw new RangeError('Choose framework original or pk');
   if (!(p.ownersSpending >= 0 && p.ownersSpending <= 1)) throw new RangeError('Owners spending scale must be between 0 and 1');
   if (!(p.guaranteedUbi >= 0 && p.guaranteedUbi <= 1)) throw new RangeError('The guaranteed UBI must be a share of income between 0 and 1');
+  if (!['fill', 'fixed', 'none'].includes(p.stateUbi)) throw new RangeError('Choose what states pay out: fill, fixed or none');
+  if (!(p.stateUbiShare >= 0 && Number.isFinite(p.stateUbiShare))) throw new RangeError('The UBI states pay out cannot be negative');
+  if (!(p.enough > 0)) throw new RangeError('Spending that is enough must be above zero');
   if (!(p.ownersMobile >= 0 && p.ownersMobile <= 1)) throw new RangeError('The share of owners who can leave must be between 0 and 1');
   if (!(p.payAgainstUbi >= 0)) throw new RangeError('Pay people work for cannot be negative');
   if (!(p.passThrough >= 0 && p.passThrough <= 1)) throw new RangeError('The share of costs passed on must be between 0 and 1');

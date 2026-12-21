@@ -47,6 +47,21 @@ export function plantLeaving(rate: number[], size: number[], mobile: number) {
   });
 }
 
+/** Pay for work no machine can do is bargained when a post is filled anew, a share `turnover` of posts a year.
+ * Someone without work takes the post for the least they accept. A firm short of people offers what the work is worth to it. */
+export function bargain(turnover: number, jobless: number, unfilled: number, pay: number, least: number, worth: number) {
+  return 1 + turnover * (unfilled / (1 + unfilled) * Math.max(0, worth / pay - 1) - jobless * Math.max(0, 1 - least / pay));
+}
+
+/** What firms can pay their banks out of what they earn, and what banks lend them on top. Loans that cannot be served
+ * are lost. Banks lend as long as what firms earn covers interest and repayment on all they owe. */
+export function firmCredit(cash: number, loans: number, rate: number, repay: number) {
+  const due = (rate + repay) * loans, able = due > 0 ? Math.min(1, Math.max(0, cash) / due) : 1;
+  const lost = (1 - able) * loans, repaid = able * repay * loans;
+  return { interest: able * rate * loans, repaid, lost,
+    room: Math.max(0, Math.max(0, cash) / (rate + repay) - (loans - repaid - lost)) };
+}
+
 /** Where a falling function crosses zero between 0, where it is above, and 1, where it is below. */
 export function root(f: (x: number) => number) {
   let a = 0, b = 1, fa = f(0), fb = f(1), side = 0;
@@ -122,8 +137,23 @@ export interface PkAccount {
   /** Interest the state pays to those who hold its debt, and firms pay to their banks. */
   bondIncome: number;
   loanInterest: number;
-  /** Orders for buildings and equipment before that share was applied. */
+  /** Orders for buildings and equipment that firms could pay for, before that share was applied, and those banks refused. */
   wantedInvestment: number;
+  refused: number;
+  /** Loans to firms that could not pay, written off at the expense of those who hold the banks' debts. */
+  lost: number;
+  /** Public services the state could not buy because its currency fell. */
+  unbought: number;
+  /** Rate firms and the state pay on what they owe. */
+  rate: number;
+  /** Money pay for work no machine can do, as bargained since 2026, and what it bought before this year's change in prices (2026 = 1). */
+  moneyPay: number;
+  realPay: number;
+  /** What owners and savers hold, and the share of it they spend a year, fixed in 2026. */
+  wealth: number;
+  wealthSpending: number;
+  /** People have enough: they would save any more they got. */
+  satisfied: boolean;
   /** Demand for the country's general output: sales plus what could not be filled. */
   demand: number;
   /** Growth of demand firms expected when they ordered: the mean of recent years. */

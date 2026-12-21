@@ -213,7 +213,8 @@ function funding(view: View, row: CountryYear) {
     ['Total revenue', monthly(gross)], ['Services & benefits needed', monthly(row.publicSpending - row.budget.interest)],
     ['Debt interest', monthly(row.budget.interest)], ['Budget before borrowing', monthly(gross - row.publicSpending)],
   ];
-  if (created > 0) budget.push(['UBI added so that all output sells', monthly(created)]);
+  if (created > 0) budget.push([p.stateUbi === 'fixed' ? 'UBI paid with new money' : 'UBI added so that all output sells', monthly(created)]);
+  if (row.pk && row.pk.unbought > 0.005 * row.publicSpending) budget.push(['Services cut because the currency fell', monthly(row.pk.unbought)]);
   if (levy > 0) budget.push(['UBI paid by a tax on owners', monthly(levy)], ['Share of owners’ income taken', pct(levy / row.pk!.leviable)]);
   if (row.pk && row.pk.left > 0) budget.push(['Owners living where this tax cannot reach', pct(row.pk.left)]);
   if (row.pk && row.pk.moneyOut) budget.push([row.pk.moneyOut > 0 ? 'Savings owners took abroad' : 'Savings brought by owners from abroad', monthly(Math.abs(row.pk.moneyOut))]);
@@ -231,7 +232,7 @@ function funding(view: View, row: CountryYear) {
   budget.push(['Paid per resident', monthly(row.ubiPool)], ['Gross public debt / GDP', pct(row.budget.debt / row.gdp, 1)]);
   return note('Per resident per month, in 2026 US purchasing power.') +
     stackedBar(sources.map(([label, value], i) => ({ label, value, color: fundingColors[i]!, display: monthly(value) }))) +
-    facts(budget) + (row.pk?.ownCurrency ? note('This state issues its own money, so it never runs out of it. It pays the UBI that lets everything the country can make be sold, up to the point where imports would exceed what foreigners lend. What taxes do not cover adds to public debt, and to people’s deposits by the same amount.') : note(`Payments start after ${pct(p.ubiTriggerDisplacement)} of tasks are automated and phase in over ${p.ubiPhaseInYears} years. Up to ${pct(p.ubiShareOfSurplus)} of the surplus after services and interest is distributed. Borrowing can cover services only. Machine taxes exclude the cost of replacing worn equipment.`));
+    facts(budget) + (row.pk?.ownCurrency ? note('This state issues its own money, so it never runs out of it. ' + (p.stateUbi === 'fill' ? 'It pays the UBI that lets everything the country can make be sold, up to the point where imports would exceed what foreigners lend or people have enough.' : p.stateUbi === 'fixed' ? 'It pays a fixed UBI, whether or not that is enough to sell what the country can make.' : 'It pays no UBI with it, so what the country can make may go unsold.') + ' What taxes do not cover adds to public debt, and to people’s deposits by the same amount.') : note(`Payments start after ${pct(p.ubiTriggerDisplacement)} of tasks are automated and phase in over ${p.ubiPhaseInYears} years. Up to ${pct(p.ubiShareOfSurplus)} of the surplus after services and interest is distributed. Borrowing can cover services only. Machine taxes exclude the cost of replacing worn equipment.`));
 }
 
 function country(view: View, c: CountryInput): Rendered {
