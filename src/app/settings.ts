@@ -8,7 +8,7 @@ import { LEVERS, LEVER_KEYS, NEW_ONLY, ORIGINAL_ONLY, standard, TOGGLE_KEYS, typ
 // The new model's own choices come first. Its tab replaces nothing in the original.
 const sections = {
   events: { name: 'What if…', sliders: ['diet'] },
-  public: { name: 'UBI & tax', sliders: ['owners', 'passOn', 'refuse', 'payout', 'tax', 'trigger', 'services'] },
+  public: { name: 'UBI & tax', sliders: ['guarantee', 'owners', 'passOn', 'refuse', 'payout', 'tax', 'trigger', 'services'] },
   work: { name: 'Jobs & pay', sliders: ['ceiling', 'complement', 'offers', 'choice', 'mobility', 'training', 'hours', 'participation'] },
   energy: { name: 'Electricity', sliders: ['solar', 'wind', 'leases', 'terminals', 'plantLand', 'localHeat', 'reflection', 'geothermal', 'upgrade', 'otherLi', 'cellCost'] },
   build: { name: 'Construction', sliders: ['labor', 'build', 'ore', 'restart', 'outlook'] },
@@ -35,6 +35,7 @@ const hints: Record<Lever, string> = {
   owners: 'Nobody knows how much of the profit from machines their owners will spend. At 0% they spend as much as in 2026 and save the rest. At 100% they spend every extra dollar paid out to them.',
   passOn: 'When machines cut costs, competition can force prices down. At 0% owners keep the saving as profit. At 100% prices fall by the whole saving per person in the workforce. Pay for work no machine can do then buys more, and debts weigh more. People without work gain nothing from it, as they have no pay.',
   refuse: 'People get the UBI with or without a job, so they can turn down poor pay. At 100% a job must pay at least as much as the UBI. At 0% people take any pay that covers food. Nobody knows where people would draw the line.',
+  guarantee: 'The state makes sure everyone together gets at least this share of what the country earns before housing. It pays part of it anyway when output would go unsold. Owners are taxed for the rest, up to all they receive. It phases in once enough work is automated.',
   payout: 'The available surplus excludes public services and interest. UBI rises only after rollout begins.',
   tax: 'Applies to machine income after replacement costs. Collection varies by country.',
   trigger: 'The share of work displaced before the first payment can begin.',

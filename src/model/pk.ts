@@ -116,6 +116,11 @@ export interface PkAccount {
   /** Whether the state issues its own money, and UBI it paid from a deficit to keep capacity in use. */
   ownCurrency: boolean;
   extraUbi: number;
+  /** The UBI the state guarantees, what it levies on owners to pay the part it does not pay anyway, and
+   * owners' income before the levy. The levy goes straight to UBI and never enters the budget. */
+  guarantee: number;
+  levy: number;
+  leviable: number;
   /** People counted as going to work when home and travel energy were set. */
   atWork: number;
   /** Share of take-home pay spent, owners' spending that does not follow this year's profit,

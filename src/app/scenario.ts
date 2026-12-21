@@ -21,6 +21,7 @@ export const LEVERS = {
   owners: { title: 'Rise in owners’ income that they spend', min: 0, max: 100, step: 5, initial: 0 },
   passOn: { title: 'Savings from machines passed on in prices', min: 0, max: 100, step: 5, initial: 0 },
   refuse: { title: 'Lowest pay people accept, compared with UBI', min: 0, max: 200, step: 10, initial: 100 },
+  guarantee: { title: 'UBI guaranteed, as a share of national income', min: 0, max: 100, step: 5, initial: 0 },
   solar: { title: 'Eligible land open to solar farms', min: 0, max: 100, step: 1, initial: 100 },
   upgrade: { title: 'Industrial energy savings per 1% price rise', min: 0, max: 70, step: 5, initial: 40 },
   wind: { title: 'Viable wind sites open to construction', min: 0, max: 100, step: 5, initial: 100 },
@@ -54,7 +55,7 @@ export type Lever = keyof typeof LEVERS;
 export const LEVER_KEYS = Object.keys(LEVERS) as Lever[];
 export type Policy = Record<Lever, number>;
 /** Levers that act through rules only one of the two models has. */
-export const NEW_ONLY: Lever[] = ['owners', 'passOn', 'refuse'];
+export const NEW_ONLY: Lever[] = ['owners', 'passOn', 'refuse', 'guarantee'];
 export const ORIGINAL_ONLY: Lever[] = ['complement', 'choice', 'training', 'mobility', 'hours', 'participation', 'entrants', 'discount'];
 export interface Scenario { framework: Framework; euroBacked: boolean; pace: Pace; toggles: Toggles; policy: Policy; rates: RatePlan; listingBasis: ListingBasis }
 
@@ -102,7 +103,7 @@ export function scenarioParams(s: Scenario) {
   const p = makeParams(s.pace, s.toggles);
   const plant = foodTechnology(s.policy.diet / 100);
   return {
-    ...p, framework: s.framework, ownersSpending: s.policy.owners / 100, passThrough: s.policy.passOn / 100, payAgainstUbi: s.policy.refuse / 100, euroBacked: s.euroBacked,
+    ...p, framework: s.framework, ownersSpending: s.policy.owners / 100, passThrough: s.policy.passOn / 100, payAgainstUbi: s.policy.refuse / 100, guaranteedUbi: s.policy.guarantee / 100, euroBacked: s.euroBacked,
     rates: s.rates, tax: { ...p.tax, machines: s.policy.tax / 100 },
     ubiShareOfSurplus: s.policy.payout / 100, ubiTriggerDisplacement: s.policy.trigger / 100,
     serviceIncomeElasticity: s.policy.services / 100,

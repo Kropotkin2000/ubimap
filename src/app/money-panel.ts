@@ -40,6 +40,7 @@ export function moneyPanel(view: View, rows: CountryYear[]): string {
     ...prices, ['Capacity in use', pct(sum((r) => r.grossGeneralOutput) / sum((r) => r.capacity!), 1)],
     ['People with work', count(sum((r) => r.pk!.hired.office + r.pk!.hired.physical))],
     ['UBI added so that all output sells', pct(sum((r) => r.pk!.extraUbi) / gdp, 1) + ' of GDP'],
+    ['UBI paid by a tax on owners', pct(sum((r) => r.pk!.levy) / gdp, 1) + ' of GDP'],
     ['Public debt', pct(sum((r) => r.budget.debt) / gdp) + ' of GDP'], ['Interest paid on it', pct(sum((r) => r.pk!.bondIncome) / gdp, 1) + ' of GDP'],
     ['Firms’ bank loans', pct(sum((r) => r.bankLoans!) / gdp) + ' of GDP'], ['Savings of people & owners since 2026', pct(sum((r) => r.deposits!) / gdp) + ' of GDP'],
     ['Saved this year', money(sum((r) => r.pk!.unspent))],

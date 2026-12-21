@@ -701,7 +701,7 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       const revenue = sum(Object.values(r.revenue));
       if (Object.values(r.revenue).some((x) => x < 0)) err('negative-revenue', year, 'a revenue line is negative', iso3);
       // 'pk': UBI paid from a deficit to keep capacity in use is owed before any surplus is counted.
-      const handout = k?.extraUbi ?? 0;
+      const handout = k?.extraUbi ?? 0, levy = k?.levy ?? 0;
       const surplus = Math.max(0, revenue - r.publicSpending - handout);
       const b = r.budget;
       const before = result.countries[iso3]![t - 1];
@@ -723,9 +723,14 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       const rollout = ubiPayoutFraction(r.ubiProgram, { triggerDisplacement: P.ubiTriggerDisplacement, phaseInYears: P.ubiPhaseInYears });
       // 'pk': a state with its own money shares out no surplus. Its UBI is the handout above.
       const contribution = k?.ownCurrency ? 0 : P.ubiShareOfSurplus * rollout * surplus;
-      if (Math.abs(r.ubiPool - r.transfers - contribution - handout) > cashTolerance ||
+      if (Math.abs(r.ubiPool - r.transfers - contribution - handout - levy) > cashTolerance ||
           Math.abs(b.repaid - Math.min(b.debt, surplus - contribution)) > cashTolerance) {
         err('budget-allocation', year, 'debt repayment or UBI contribution exceeds the remaining surplus', iso3);
+      }
+      // 'pk': owners pay for the guaranteed UBI only what the state does not pay anyway, and never more than they get.
+      if (k && (!(levy >= 0 && levy <= k.leviable + cashTolerance) || (levy > cashTolerance && r.ubiPool > k.guarantee + cashTolerance) ||
+          (r.ubiPool < k.guarantee - cashTolerance && levy < k.leviable - cashTolerance))) {
+        err('ubi-guarantee', year, 'the levy on owners does not match the guaranteed UBI', iso3);
       }
       if (before) {
         const opening = result.countries[iso3]![0]!;
@@ -735,9 +740,9 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
         const target = (opening.publicSpending - opening.budget.interest) * population * r.priceIndex * age * serviceGrowth + b.interest;
         if (Math.abs(r.publicSpending - target) > cashTolerance) err('service-index', year, 'budget misses the indexed cost of public services', iso3);
       }
-      if (r.ubiPool - r.transfers - handout > P.ubiShareOfSurplus * surplus + REL_TOL * r.gni ||
+      if (r.ubiPool - r.transfers - handout - levy > P.ubiShareOfSurplus * surplus + REL_TOL * r.gni ||
           Math.abs(r.ubiPool - r.ubiPerPerson * r.pop * r.priceIndex) > REL_TOL * r.gni) err('ubi-budget', year, 'real payments or net contribution do not reconcile', iso3);
-      if (r.ubiPool < 0 || (!P.toggles.blocPooling && r.ubiPool - handout > P.ubiShareOfSurplus * surplus * (1 + REL_TOL) + 1e-6 * r.gni)) {
+      if (r.ubiPool < 0 || (!P.toggles.blocPooling && r.ubiPool - handout - levy > P.ubiShareOfSurplus * surplus * (1 + REL_TOL) + 1e-6 * r.gni)) {
         err('ubi-unfunded', year, `UBI ${r.ubiPool.toExponential(3)} exceeds ${P.ubiShareOfSurplus} of the budget surplus ${surplus.toExponential(3)}`, iso3);
       }
       if (revenue > r.gni) err('revenue-exceeds-income', year, 'the state collects more than national income', iso3);
@@ -810,7 +815,7 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
 
     // With pooling the world as a whole must still be funded.
     if (P.toggles.blocPooling) {
-      const pool = sum(rows.map((r) => r.ubiPool - (r.pk?.extraUbi ?? 0)));
+      const pool = sum(rows.map((r) => r.ubiPool - (r.pk?.extraUbi ?? 0) - (r.pk?.levy ?? 0)));
       const surplus = sum(rows.map((r) => Math.max(0, sum(Object.values(r.revenue)) - r.publicSpending)));
       if (pool > P.ubiShareOfSurplus * surplus * (1 + REL_TOL)) err('ubi-unfunded', year, 'pooled UBI exceeds the pooled surplus');
     }

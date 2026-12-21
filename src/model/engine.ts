@@ -1535,7 +1535,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const aiEarned = paidNow ? paidNow.map((x) => x.aiIncome) : aiIncome;
       const allowance = pk ? retirements.map((x) => x.wear.compute) : depreciationAllowance;
       const rations = each(() => ration);
-      const accounts: { bondIncome: number; loanInterest: number; ownersBase: number; ownersIncome: number; desired: number; privateSpending: number; unspent: number; retained: number }[] = [];
+      const levies = each(() => 0);
+      const accounts: { bondIncome: number; loanInterest: number; guarantee: number; leviable: number; ownersBase: number; ownersIncome: number; desired: number; privateSpending: number; unspent: number; retained: number }[] = [];
       const pf = price.food;
       const pm = price.mineral;
       const px = price.experience;
@@ -1683,12 +1684,15 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             ownersBase[i] = Math.max(0, rest) / (at(pop, i) * at(currentIndex, i));
             owners0[i] = distributed + other + keep * aim;
           }
-          let extra = at(extraUbi, i), ration = at(rations, i);
+          let extra = at(extraUbi, i), ration = at(rations, i), levy = 0;
+          // The UBI the state guarantees. What it does not pay out anyway is levied on owners' income, up to all of it.
+          const guarantee = dt ? P.guaranteedUbi * at(payout, i) * exShelter : 0, leviable = Math.max(0, distributed + other);
           const base = at(ownersBase, i) * at(pop, i) * at(currentIndex, i);
           const gain = distributed + other - at(owners0, i);
           const spendAt = (k: number) => {
             const due = obligations + extra;
-            const fixed = at(pooling, i) + extra + at(wageSpending, i) * takeHome + base + k * gain, slope = ration * k * keep;
+            // A levy beyond what owners get above their 2026 spending cuts that spending.
+            const fixed = at(pooling, i) + extra + levy + at(wageSpending, i) * takeHome + Math.max(0, base - Math.max(0, levy - Math.max(0, leviable - base))) + k * (gain - levy), slope = ration * k * keep;
             let consumption = (services + ration * (fixed + rate * (fixedRevenue - due))) / (1 - ration * rate * tau - slope);
             let borrowed = 0;
             if (fixedRevenue + tau * consumption < due) {
@@ -1707,9 +1711,18 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             }
             return { consumption, borrowed };
           };
-          const spend = () => {
+          const surplusUbi = (consumption: number) => rate * Math.max(0, fixedRevenue + tau * consumption - obligations - extra);
+          const spendAll = () => {
             const still = spendAt(0);
-            return P.ownersSpending > 0 && gain + keep * still.consumption > 0 ? spendAt(P.ownersSpending) : still;
+            return P.ownersSpending > 0 && gain - levy + keep * still.consumption > 0 ? spendAt(P.ownersSpending) : still;
+          };
+          const spend = () => {
+            levy = 0;
+            if (!(guarantee > 0)) return spendAll();
+            const most = Math.min(leviable, Math.max(0, guarantee - extra - at(pooling, i)));
+            const short = (x: number) => { levy = x * most; return guarantee - extra - at(pooling, i) - surplusUbi(spendAll().consumption) - levy; };
+            if (rate > 0 && most > 0 && short(1) < 0) { if (short(0) > 0) root(short); else levy = 0; } else levy = most;
+            return spendAll();
           };
           allocation = spend();
           if (dt) {
@@ -1734,15 +1747,16 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             }
             extraUbi[i] = extra;
             rations[i] = ration;
+            levies[i] = levy;
           }
           const { consumption, borrowed } = allocation;
           const due = obligations + extra;
           const cash = fixedRevenue + tau * consumption + borrowed - extra;
           const bondPaid = Math.min(bond, cash), state = Math.min(services, cash - bondPaid);
-          const ubi = rate * Math.max(0, fixedRevenue + tau * consumption - due) + extra;
-          const ownersIncome = distributed + other + bondPaid - bond + keep * consumption;
+          const ubi = surplusUbi(consumption) + extra + levy;
+          const ownersIncome = distributed + other + bondPaid - bond + keep * consumption - levy;
           accounts.push({
-            bondIncome: bondPaid, loanInterest,
+            bondIncome: bondPaid, loanInterest, guarantee, leviable,
             ownersBase: base, ownersIncome, desired: ration > 0 ? (consumption - state) / ration : 0, privateSpending: consumption - state,
             unspent: takeHome + ubi + at(pooling, i) + ownersIncome - (consumption - state),
             retained: earnings + abroad - distributed + wear,
@@ -1793,7 +1807,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         }
       }
 
-      for (let i = 0; i < n; i++) ubiPool[i] = at(ubiPool, i) + at(extraUbi, i);
+      for (let i = 0; i < n; i++) ubiPool[i] = at(ubiPool, i) + at(extraUbi, i) + at(levies, i);
 
       // Issue final contracts against actual saving only. A high-return
       // destination can attract investment even when every country has
@@ -1855,7 +1869,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       return {
         foreign, mix, rawHardware: rawMix.hardware, orders, buyerCost, mixTarget, cells, spotPack, li, fabrication, processingSales, rents, foodSupply, mineralSupply, experienceSupply, ordinaryMineral, mineralDemand, income, revenue, gni,
         consumption, savings, windfall, borrowed, publicSpending, costTarget, cost, scarcity, sought, shelterPrices, ubiPool, ubiPotential, transfers, investment, fundNow, financed, placedTarget, normalSaving, realNow, shares, foodDemand, foodBids, foodShares, travelWeight, travelShares,
-        experienceDemand, metalBids, sold, paidNow, ration, rations, accounts, levelTarget, extraUbi,
+        experienceDemand, metalBids, sold, paidNow, ration, rations, accounts, levelTarget, extraUbi, levies,
       };
     };
 
@@ -2099,7 +2113,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
 
       // UBI paid from a deficit is owed like any other outlay, and is not a share of a surplus.
       const fiscal = settleBudget(at(debt, i), at(limits, i).interest, at(ev.publicSpending, i) + at(ev.extraUbi, i), total(Object.values(at(ev.revenue, i))),
-        at(ev.borrowed, i), at(ev.ubiPool, i) - at(ev.transfers, i) - at(ev.extraUbi, i));
+        at(ev.borrowed, i), at(ev.ubiPool, i) - at(ev.transfers, i) - at(ev.extraUbi, i) - at(ev.levies, i));
       const shelterPrice = at(ev.shelterPrices, i);
       priceIndex[i] = at(currentIndex, i);
       const deflator = at(pop, i) * at(priceIndex, i);
@@ -2198,7 +2212,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             aiBill: w.aiBill, profit: inc.structures,
             power: { needed: at(growthNeed, i), sited: at(forGrowth, i) }, short: { office: 0, physical: 0 },
             expectedOutput: planned.q, expectedNet: planned.q - planned.aiBill,
-            ownCurrency: at(issuer, i), extraUbi: at(ev.extraUbi, i), atWork: at(atWork, i),
+            ownCurrency: at(issuer, i), extraUbi: at(ev.extraUbi, i), levy: at(ev.levies, i), guarantee: account.guarantee, leviable: account.leviable, atWork: at(atWork, i),
             wageSpending: at(wageSpending, i), ownersBase: account.ownersBase, ownersIncome: account.ownersIncome,
             desiredSpending: account.desired, privateSpending: account.privateSpending, unspent: account.unspent,
             retained: account.retained, newLoans: Math.max(0, investmentTotal + repaid - account.retained), repaid,

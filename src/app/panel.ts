@@ -207,17 +207,18 @@ function funding(view: View, row: CountryYear) {
     ['Ordinary taxes', r.ordinary], ['Business profits', r.business], ['Robots, AI & manufacturers', r.machines], ['Resource rents', r.resourceRent],
     ['Sovereign fund & foreign taxes', r.sovereignFund + r.foreignIncome],
   ];
-  const created = row.pk?.extraUbi ?? 0;
+  const created = row.pk?.extraUbi ?? 0, levy = row.pk?.levy ?? 0;
   const surplus = Math.max(0, gross - row.publicSpending - created);
   const budget: [string, string][] = [
     ['Total revenue', monthly(gross)], ['Services & benefits needed', monthly(row.publicSpending - row.budget.interest)],
     ['Debt interest', monthly(row.budget.interest)], ['Budget before borrowing', monthly(gross - row.publicSpending)],
   ];
   if (created > 0) budget.push(['UBI added so that all output sells', monthly(created)]);
+  if (levy > 0) budget.push(['UBI paid by a tax on owners', monthly(levy)], ['Share of owners’ income taken', pct(levy / row.pk!.leviable)]);
   if (row.budget.borrowed > 0) budget.push([row.pk ? 'Added to public debt' : 'Borrowed for services', monthly(row.budget.borrowed)]);
   if (row.budget.state === 'shortfall') budget.push(['Unfunded services', monthly(row.serviceShortfall)]);
   if (row.budget.repaid > 0) budget.push(['Surplus used to repay debt', monthly(row.budget.repaid)]);
-  const retained = surplus - row.budget.repaid - (row.ubiPool - row.transfers - created);
+  const retained = surplus - row.budget.repaid - (row.ubiPool - row.transfers - created - levy);
   if (retained > 1) budget.push(['Surplus kept for other uses', monthly(retained)]);
   if (row.transfers !== 0) {
     budget.push(['Domestic UBI contribution', monthly(row.ubiPool - row.transfers)], ['EU transfer, net', monthly(row.transfers)]);

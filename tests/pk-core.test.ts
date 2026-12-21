@@ -255,6 +255,25 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
     expect(all[1]!).toBeGreaterThan(some[1]!);
   }, 240_000);
 
+  it('pays the guaranteed UBI by taxing owners for what is not paid anyway, whether they spend or save', () => {
+    for (const ownersSpending of [0, 1]) for (const guaranteedUbi of [0.2, 0.4]) {
+      const { result, stopped } = run({ framework: 'pk', ownersSpending, guaranteedUbi, endYear: 2060 });
+      expect(stopped).toBeUndefined();
+      expect(result.issues.filter((x) => x.level === 'error')).toEqual([]);
+      let levied = 0;
+      for (const { r, c, last } of solved(result)) {
+        const k = r.pk!, where = `${c.iso3} ${r.year}`, close = 1e-6 * r.gni;
+        if (!last) { expect(k.levy, where).toBe(0); continue; }
+        expect(k.levy >= 0 && k.levy <= k.leviable + close, where).toBe(true);
+        // Short of the guarantee only where owners have nothing left to take.
+        if (r.ubiPool < k.guarantee - close) expect(near(k.levy, k.leviable, 1e-9 * r.gni), where).toBe(true);
+        if (k.levy > close) expect(r.ubiPool <= k.guarantee + close, where).toBe(true);
+        levied += k.levy;
+      }
+      expect(levied).toBeGreaterThan(0);
+    }
+  }, 240_000);
+
   it('uses one price for all who use a currency', () => {
     for (const { result } of runs) result.years.forEach((_, t) => {
       for (const money of ['EUR', 'USD']) {
