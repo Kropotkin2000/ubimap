@@ -1,3 +1,4 @@
+import { unemployment, working } from '../model/outcomes';
 import { financingFlows, position } from '../model/claims';
 import { fundingMix } from '../data/external';
 import { valuationDate } from '../data/multiples';
@@ -199,7 +200,7 @@ export function scenarioCsv(result: SimulationResult, scenario: Scenario, iso?: 
         r.crossBorder.fundingIn, r.crossBorder.fundingOut, r.issuer.earnings, r.issuer.investment, r.issuer.cashFlow,
         ...[r.payBands.all, r.payBands.office, r.payBands.physical].flatMap(b => [b.p10, b.median, b.p90, b.gini]),
         r.salary.mean, r.salary.office, r.salary.physical, r.thinkerShare, r.officeTaskShare,
-        r.jobs.employed, r.jobs.unemployment, r.jobs.unemployment * r.laborForce, r.jobs.exposed, r.jobs.officeHours, r.jobs.physicalHours,
+        working(r), unemployment(r), unemployment(r) * r.laborForce, r.jobs.exposed, r.jobs.officeHours, r.jobs.physicalHours,
         r.salary.office / (52 * r.jobs.officeHours), r.salary.physical / (52 * r.jobs.physicalHours), r.jobs.officeFit, r.jobs.physicalFit, c.work.rateYear ?? '',
         c.work.longTerm, c.work.durationYear ?? '', c.work.hoursYear ?? '', c.work.weekYear ?? '',
         ...roles.flatMap((source) => roles.map((dest) => r.jobs.flows[source][dest])),

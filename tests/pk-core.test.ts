@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildInputs, makeParams, simulate, type SimulationResult } from '../src/model';
-import { sharedCurrency } from '../src/data/currency';
+import { currencyOf, sharedCurrency } from '../src/data/currency';
 
 const file = 'data/build/dataset.json';
-const combinations = [{ ownersSpending: 0 }, { ownersSpending: 1 }] as const;
+const combinations = [{ ownersSpending: 0, passThrough: 0 }, { ownersSpending: 1, passThrough: 0 },
+  { ownersSpending: 0, passThrough: 1 }, { ownersSpending: 1, passThrough: 1 }] as const;
 
 describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () => {
   const dataset = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
@@ -163,35 +164,41 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
         expect(near(r.budget.borrowed, -balance, 1e-9 * r.gni), where).toBe(true);
         expect(r.budget.repaid, where).toBe(0);
       }
-      if (last) expect(near(r.budget.debt, last.budget.debt + last.budget.borrowed - last.budget.repaid, 1e-12), where).toBe(true);
+      if (last) expect(near(r.budget.debt * k.priceChange, last.budget.debt + last.budget.borrowed - last.budget.repaid, 1e-12), where).toBe(true);
     }
   });
 
-  it('moves bank loans and deposits exactly by their flows', () => {
+  it('moves bank loans and deposits exactly by their flows, and by prices, since both are fixed in money', () => {
     for (const { result } of runs) for (const c of result.inputs) {
       const path = result.countries[c.iso3]!;
       expect(path[0]!.bankLoans).toBe(0);
       expect(path[0]!.deposits).toBe(0);
       for (let t = 1; t < path.length; t++) {
         const last = path[t - 1]!, now = path[t]!;
-        expect(now.bankLoans).toBe(last.bankLoans! + last.pk!.newLoans - last.pk!.repaid);
-        expect(now.deposits).toBe(last.deposits! + last.pk!.unspent);
+        expect(now.bankLoans).toBe((last.bankLoans! + last.pk!.newLoans - last.pk!.repaid) / now.pk!.priceChange);
+        expect(now.deposits).toBe((last.deposits! + last.pk!.unspent) / now.pk!.priceChange);
+        expect(now.pk!.priceLevel).toBe(last.pk!.priceLevel * now.pk!.priceChange);
       }
     }
   });
 
-  it('fills every private purchase in the same share when capacity is full, and none beyond it', () => {
+  it('fills private purchases in one share where capacity is full, and in less only where foreigners lend no more', () => {
     for (const { result } of runs) {
       let rationed = 0;
       result.years.forEach((_, t) => {
         const w = result.world[t]!, rows = result.inputs.map((c) => result.countries[c.iso3]![t]!);
-        const filled = rows[0]!.pk!.filled;
-        expect(filled > 0 && filled <= 1, String(w.year)).toBe(true);
-        if (w.utilisation! < 1 - 1e-9) expect(filled).toBe(1);
+        const full = rows[0]!.pk!.capacityFilled;
+        expect(full > 0 && full <= 1, String(w.year)).toBe(true);
+        if (w.utilisation! < 1 - 1e-9) expect(full).toBe(1);
         let unfilled = 0;
         for (const r of rows) {
-          const k = r.pk!, scale = 1e-9 * r.gni;
-          expect(k.filled).toBe(filled);
+          const k = r.pk!, scale = 1e-9 * r.gni, filled = k.filled;
+          expect(k.capacityFilled).toBe(full);
+          expect(filled).toBeLessThanOrEqual(full);
+          // What a country buys beyond its own earnings is lent to it. Profit foreigners earn there can stay invested.
+          const beyond = Math.min(0, r.foreignIncome) - r.currentAccount;
+          if (filled < full) expect(near(beyond, k.lent, 1e-6 * r.gni), `${w.year}`).toBe(true);
+          if (k.extraUbi > 0) expect(beyond).toBeLessThanOrEqual(k.lent + 1e-6 * r.gni);
           expect(near(k.privateSpending, filled * k.desiredSpending, scale)).toBe(true);
           expect(near(r.investment, filled * k.wantedInvestment, scale)).toBe(true);
           // What was built and bought is what was invoiced, by asset.
@@ -199,15 +206,77 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
           expect(near(r.projects.paid.structures, r.uses.structures, scale)).toBe(true);
           // Demand remembered for next year's orders is sales plus the unfilled part.
           expect(k.demand).toBeGreaterThanOrEqual(r.grossGeneralOutput * (1 - 1e-12));
-          if (filled === 1) expect(near(k.demand, r.grossGeneralOutput, 1e-12)).toBe(true);
-          unfilled += k.desiredSpending - k.privateSpending + k.wantedInvestment - r.investment;
+          if (full === 1) expect(near(k.demand, r.grossGeneralOutput, 1e-12)).toBe(true);
+          unfilled += (1 - full) * (k.desiredSpending + k.wantedInvestment);
         }
         expect(near(w.excessDemand!, unfilled, 1e-9 * w.gdp)).toBe(true);
-        if (filled < 1) rationed++;
+        rationed += rows.filter((r) => r.pk!.filled < full).length;
       });
       expect(rationed).toBeGreaterThan(0);
     }
   });
+
+  it('raises prices by what was ordered beyond what could be bought, and by nothing else while owners keep all savings', () => {
+    for (const { result, passThrough } of runs) for (const { r, c, last } of solved(result)) {
+      const k = r.pk!, where = `${c.iso3} ${r.year}`;
+      if (!last) { expect(k.priceLevel, where).toBe(1); continue; }
+      if (passThrough) continue;
+      expect(k.payGain, where).toBe(1);
+      if (k.ownCurrency) expect(near(k.priceChange, 1 / last.pk!.filled, 1e-12), where).toBe(true);
+    }
+  });
+
+  it('uses one price for all who use a currency', () => {
+    for (const { result } of runs) result.years.forEach((_, t) => {
+      for (const money of ['EUR', 'USD']) {
+        const levels = new Set(result.inputs.filter((c) => currencyOf(c.iso3) === money).map((c) => result.countries[c.iso3]![t]!.pk!.priceLevel));
+        expect(levels.size).toBe(1);
+      }
+    });
+  });
+
+  it('lets prices fall far when competition passes savings on, and pays the gain to work no machine can do', () => {
+    const [kept, , passed] = runs;
+    for (const iso of ['USA', 'DEU', 'JPN']) {
+      const a = kept!.result.countries[iso]!, b = passed!.result.countries[iso]!;
+      const t = a.findIndex((r) => r.year === 2036);
+      expect(b[t]!.pk!.priceLevel).toBeLessThan(a[t]!.pk!.priceLevel / 2);
+      expect(b[t]!.payThinking).toBeGreaterThan(2 * a[t]!.payThinking);
+      for (const r of b) expect(r.pk!.payGain).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('pays interest on public debt to those who hold it and buys nothing with it', () => {
+    for (const { result } of runs) {
+      let paid = 0;
+      for (const { r, c } of solved(result)) {
+        const k = r.pk!, where = `${c.iso3} ${r.year}`;
+        expect(k.bondIncome <= r.budget.interest * (1 + 1e-12), where).toBe(true);
+        if (k.ownCurrency) expect(k.bondIncome, where).toBe(r.budget.interest);
+        // All consumption is private purchases and public services. Interest is neither.
+        const services = r.publicSpending - r.budget.interest - Math.max(0, r.serviceShortfall - (r.budget.interest - k.bondIncome));
+        expect(near(r.consumption, k.privateSpending + services, 1e-8 * r.gni), where).toBe(true);
+        paid += k.bondIncome;
+      }
+      expect(paid).toBeGreaterThan(0);
+    }
+  });
+
+  it('lets euro states add UBI as others do once the central bank stands behind them', () => {
+    const { result, stopped } = run({ framework: 'pk', euroBacked: true });
+    expect(stopped).toBeUndefined();
+    expect(result.issues.filter((x) => x.level === 'error')).toEqual([]);
+    expect(result.countries.DEU!.some((r) => r.pk!.extraUbi > 0)).toBe(true);
+    expect(result.countries.ECU!.every((r) => r.pk!.extraUbi === 0)).toBe(true);
+  }, 120_000);
+
+  it('runs to 2100 with machines able to do 99% and 99.9% of tasks', () => {
+    for (const automatableMax of [0.99, 0.999]) for (const passThrough of [0, 1]) {
+      const { result, stopped } = run({ framework: 'pk', automatableMax, passThrough });
+      expect(stopped).toBeUndefined();
+      expect(result.issues.filter((x) => x.level === 'error').map((x) => `${x.year} ${x.iso3 ?? 'world'} ${x.code}`)).toEqual([]);
+    }
+  }, 240_000);
 
   it('sells exactly what the world makes, and pays a wage only to people who were hired, in every solved year', () => {
     for (const { result } of runs) {
@@ -235,8 +304,8 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
     }
   });
 
-  it.each(combinations.map((x, j) => [x.ownersSpending, j] as const))(
-    "runs with owners' spending %d from 2026 to 2100 with every year solved and every book balanced", (_owners, j) => {
+  it.each(combinations.map((x, j) => [x.ownersSpending, x.passThrough, j] as const))(
+    "runs with owners' spending %d and savings passed on %d from 2026 to 2100 with every year solved and every book balanced", (_owners, _passed, j) => {
       const { result, stopped } = runs[j]!;
       expect(stopped).toBeUndefined();
       expect(result.years.at(-1)).toBe(2100);

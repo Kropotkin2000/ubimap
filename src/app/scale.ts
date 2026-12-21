@@ -1,3 +1,4 @@
+import { unemployment } from '../model/outcomes';
 import { positions, incomeBasis } from './funds';
 import type { Sample } from './scenario';
 import { cashInOutput, householdPay, householdRates, monthlyIncome, type Plan } from '../model/household';
@@ -55,7 +56,7 @@ export function metricValue(metric: Metric, row: CountryYear, input: CountryInpu
       const t = row.year - result.years[0]!;
       return monthlyIncome(householdPay(input, row.salary, householdRates(input, row, cashInOutput(result, t)), plan.household.level), plan, incomeBasis(summary, t, plan)).total;
     }
-    case 'jobs': return row.jobs.unemployment;
+    case 'jobs': return unemployment(row);
     case 'median': return row.payBands.all.median;
     case 'pay': return row.salary.mean;
     case 'office': return row.salary.office;

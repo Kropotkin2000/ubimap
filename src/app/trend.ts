@@ -100,7 +100,7 @@ export function trend(view: TrendView): Rendered {
   const low = xs.map((_, i) => Math.min(...bands.map((b) => b[i]!)));
   const high = xs.map((_, i) => Math.max(...bands.map((b) => b[i]!)));
   const reference = compare ? series(summaries[pace]!, compare) : standard ? series(standard) : undefined;
-  const otherName = compare ? result.inputs.find((c) => c.iso3 === compare)!.name : 'Default policy & technology';
+  const otherName = compare ? result.inputs.find((c) => c.iso3 === compare)!.name : result.params.framework === 'pk' ? 'Original model' : 'Default policy & technology';
   const name = (m: Metric) => m === 'jobs' ? 'Unemployment' : m === 'household' ? 'Income' : m === 'return' ? 'Reinvested' : m === 'etf' ? 'Price only' :
     m === 'median' ? 'Median' : m === 'office' ? 'Office' : m === 'physical' ? 'Hands-on' : 'Mean';
   const extra: Metric[] = fund ? ['etf', 'return'] : family === 'pay' && metric !== 'household' && metric !== 'jobs' ? ['office', 'physical'] : [];
@@ -196,6 +196,7 @@ export function trend(view: TrendView): Rendered {
 }
 
 export function whatIf(view: TrendView): string {
+  const against = view.result.params.framework === 'pk' ? 'the original model' : 'the same pace with default settings';
   if (!view.standard) return '';
   const family = section(view.metric);
   const metric = view.metric;
@@ -203,13 +204,13 @@ export function whatIf(view: TrendView): string {
   const delta = read(view.summaries[view.pace]!) - read(view.standard);
   if (metric === 'warming' || metric === 'prices') {
     const change = Math.abs(delta) < 0.001 ? 'Under 0.001' : (delta > 0 ? '+' : '') + delta.toFixed(3);
-    return `<p class="whatif">${change}${metric === 'warming' ? '°C' : ' in the cost index'} from the same pace with default settings.</p>`;
+    return `<p class="whatif">${change}${metric === 'warming' ? '°C' : ' in the cost index'} from ${against}.</p>`;
   }
   if (METRICS[metric].kind === 'share') {
     const change = Math.abs(delta) < 0.0005 ? 'Under 0.1' : (delta > 0 ? '+' : '') + (delta * 100).toFixed(1);
-    return `<p class="whatif">${change} percentage points from the same pace with default settings.</p>`;
+    return `<p class="whatif">${change} percentage points from ${against}.</p>`;
   }
   const basis = family === 'ppp' || metric === 'household' ? ' per month' : family === 'pay' ? ' per year' : ' in portfolio value';
   const change = Math.abs(delta) < 0.5 ? 'Under $1 change' : `${delta > 0 ? '+' : ''}${money(delta)}${basis}`;
-  return `<p class="whatif">${change} from the same pace with default settings, in 2026 purchasing power.</p>`;
+  return `<p class="whatif">${change} from ${against}, in 2026 purchasing power.</p>`;
 }

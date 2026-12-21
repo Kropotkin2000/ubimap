@@ -6,10 +6,10 @@ import { ratePlan, type RatePlan } from '../model/borrowing';
 import type { Archive } from './snapshots';
 import { cashInOutput, householdRates, type IncomeRates } from '../model/household';
 import { FIRST_YEAR, LAST_YEAR } from '../model/horizon';
-import { DEFAULT_TOGGLES, makeParams, type Pace, type Toggles } from '../model/params';
+import { DEFAULT_TOGGLES, makeParams, type Framework, type Pace, type Toggles } from '../model/params';
 import type { ProjectionView, SimulationResult } from '../model/types';
 import { countryIndicators, worldIndicators, type Indicator } from '../model/indicators';
-import { countryRows, worldPay, jobOutcomes } from '../model/outcomes';
+import { countryRows, unemployment, worldPay, jobOutcomes } from '../model/outcomes';
 
 export const PACES: Pace[] = ['slow', 'base', 'fast'];
 export const TOGGLE_KEYS = Object.keys(DEFAULT_TOGGLES) as (keyof Toggles)[];
@@ -17,7 +17,9 @@ export const LEVERS = {
   payout: { title: 'Surplus paid as UBI', min: 0, max: 100, step: 5, initial: 70 },
   tax: { title: 'Tax rate on machine profits', min: 0, max: 60, step: 5, initial: 30 },
   trigger: { title: 'Work automated before rollout', min: 10, max: 60, step: 5, initial: 20 },
-  ceiling: { title: 'Tasks machines can take over', min: 70, max: 99, step: 1, initial: 95 },
+  ceiling: { title: 'Tasks machines can take over', min: 70, max: 99.9, step: 0.1, initial: 95 },
+  owners: { title: 'Rise in owners’ income that they spend', min: 0, max: 100, step: 5, initial: 0 },
+  passOn: { title: 'Savings from machines passed on in prices', min: 0, max: 100, step: 5, initial: 0 },
   solar: { title: 'Eligible land open to solar farms', min: 0, max: 100, step: 1, initial: 100 },
   upgrade: { title: 'Industrial energy savings per 1% price rise', min: 0, max: 70, step: 5, initial: 40 },
   wind: { title: 'Viable wind sites open to construction', min: 0, max: 100, step: 5, initial: 100 },
@@ -50,7 +52,10 @@ export const LEVERS = {
 export type Lever = keyof typeof LEVERS;
 export const LEVER_KEYS = Object.keys(LEVERS) as Lever[];
 export type Policy = Record<Lever, number>;
-export interface Scenario { pace: Pace; toggles: Toggles; policy: Policy; rates: RatePlan; listingBasis: ListingBasis }
+/** Levers that act through rules only one of the two models has. */
+export const NEW_ONLY: Lever[] = ['owners', 'passOn'];
+export const ORIGINAL_ONLY: Lever[] = ['complement', 'choice', 'training', 'mobility', 'hours', 'participation', 'entrants', 'discount'];
+export interface Scenario { framework: Framework; euroBacked: boolean; pace: Pace; toggles: Toggles; policy: Policy; rates: RatePlan; listingBasis: ListingBasis }
 
 export function readScenario(q: URLSearchParams): Scenario {
   const pace = q.get('p');
@@ -65,15 +70,17 @@ export function readScenario(q: URLSearchParams): Scenario {
     const initial = k === 'entrants' ? defaultShare(listingBasis) : LEVERS[k].initial;
     const raw = q.get(k);
     const v = Number(raw);
-    policy[k] = raw && v >= min && v <= max && (v - min) % step === 0 ? v : initial;
+    policy[k] = raw && v >= min && v <= max && Math.abs((v - min) / step - Math.round((v - min) / step)) < 1e-9 ? v : initial;
   }
   if (listingBasis === 'steady') policy.entrants = defaultShare(listingBasis);
   const rates = ratePlan(Number(q.get('rates')), Number(q.get('shock') ?? 2031));
-  return { rates, listingBasis, pace: pace === 'slow' || pace === 'fast' ? pace : 'base', toggles, policy };
+  return { framework: q.get('model') === 'pk' ? 'pk' : 'original', euroBacked: q.get('euro') === 'backed', rates, listingBasis, pace: pace === 'slow' || pace === 'fast' ? pace : 'base', toggles, policy };
 }
 
 export function scenarioKey(s: Scenario): string {
   const q = new URLSearchParams({ p: s.pace });
+  if (s.framework === 'pk') q.set('model', 'pk');
+  if (s.euroBacked) q.set('euro', 'backed');
   const enabled = TOGGLE_KEYS.filter((k) => s.toggles[k]);
   if (enabled.length) q.set('t', enabled.join(','));
   if (s.rates.mode === 'historical') {
@@ -94,7 +101,8 @@ export function scenarioParams(s: Scenario) {
   const p = makeParams(s.pace, s.toggles);
   const plant = foodTechnology(s.policy.diet / 100);
   return {
-    ...p, rates: s.rates, tax: { ...p.tax, machines: s.policy.tax / 100 },
+    ...p, framework: s.framework, ownersSpending: s.policy.owners / 100, passThrough: s.policy.passOn / 100, euroBacked: s.euroBacked,
+    rates: s.rates, tax: { ...p.tax, machines: s.policy.tax / 100 },
     ubiShareOfSurplus: s.policy.payout / 100, ubiTriggerDisplacement: s.policy.trigger / 100,
     serviceIncomeElasticity: s.policy.services / 100,
     offerYears: s.policy.offers, trainingExposure: s.policy.training / 100,
@@ -186,7 +194,7 @@ export function summarize(r: SimulationResult): Summary {
     pop[iso] = rows.map((row) => row.pop);
     markets[iso] = {
       p10: rows.map(x => x.payBands.all.p10), median: rows.map(x => x.payBands.all.median), p90: rows.map(x => x.payBands.all.p90),
-      jobs: rows.map((x) => x.jobs.unemployment),
+      jobs: rows.map(unemployment),
       pay: rows.map((x) => x.salary.mean), office: rows.map((x) => x.salary.office), physical: rows.map((x) => x.salary.physical),
       dividend: rows.map((x) => x.stock.dividend),
       etf: rows.map((x) => x.stock.price), return: rows.map((x) => x.stock.totalReturn / 100),

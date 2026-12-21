@@ -3,11 +3,12 @@ import { STEADY_ENTRY, ENTRY_PERCENT } from '../data/listings';
 import { episodes, ratePlan } from '../model/borrowing';
 import { FIRST_YEAR, LAST_YEAR } from '../model/horizon';
 import { $, sliderFill } from './controls';
-import { LEVERS, LEVER_KEYS, standard, TOGGLE_KEYS, type Lever, type Scenario } from './scenario';
+import { LEVERS, LEVER_KEYS, NEW_ONLY, ORIGINAL_ONLY, standard, TOGGLE_KEYS, type Lever, type Scenario } from './scenario';
 
+// The new model's own choices come first. Its tab replaces nothing in the original.
 const sections = {
   events: { name: 'What if…', sliders: ['diet'] },
-  public: { name: 'UBI & tax', sliders: ['payout', 'tax', 'trigger', 'services'] },
+  public: { name: 'UBI & tax', sliders: ['owners', 'passOn', 'payout', 'tax', 'trigger', 'services'] },
   work: { name: 'Jobs & pay', sliders: ['ceiling', 'complement', 'offers', 'choice', 'mobility', 'training', 'hours', 'participation'] },
   energy: { name: 'Electricity', sliders: ['solar', 'wind', 'leases', 'terminals', 'plantLand', 'localHeat', 'reflection', 'geothermal', 'upgrade', 'otherLi', 'cellCost'] },
   build: { name: 'Construction', sliders: ['labor', 'build', 'ore', 'restart', 'outlook'] },
@@ -25,12 +26,14 @@ export function settingsTarget(current: Topic, key: string): Topic {
 }
 
 export function changedSettings(s: Scenario, group: Topic) {
-  const switches = group === 'events' ? TOGGLE_KEYS.filter((k) => s.toggles[k]).length : 0;
+  const switches = group === 'events' ? TOGGLE_KEYS.filter((k) => s.toggles[k]).length : Number(group === 'public' && s.framework === 'pk' && s.euroBacked);
   return switches + sections[group].sliders.filter((k) => s.policy[k] !== LEVERS[k].initial).length +
     Number(group === 'finance' && s.rates.mode === 'historical') + Number(group === 'finance' && s.listingBasis !== 'investment');
 }
 
 const hints: Record<Lever, string> = {
+  owners: 'Nobody knows how much of the profit from machines their owners will spend. At 0% they spend as much as in 2026 and save the rest. At 100% they spend every extra dollar paid out to them.',
+  passOn: 'When machines cut costs, competition can force prices down. At 0% owners keep the saving as profit. At 100% prices fall until the margin on cost is what it was in 2026. Prices then fall in money, debts weigh more and pay for work no machine can do buys more.',
   payout: 'The available surplus excludes public services and interest. UBI rises only after rollout begins.',
   tax: 'Applies to machine income after replacement costs. Collection varies by country.',
   trigger: 'The share of work displaced before the first payment can begin.',
@@ -91,6 +94,13 @@ function rateControls() {
     <small>Four years of US bond yield changes affect project costs worldwide, stock prices and the interest on refinanced public debt. The two rates then move back toward normal.</small></div>`;
 }
 
+function euroControl() {
+  return `<div class="switches" id="euro-control"><label><span>Euro states can borrow whatever they need<small>The central bank stands behind their debt. Without it they keep to borrowing limits, pay UBI only from a surplus and rely on other countries to buy what they make.</small></span><input type="checkbox" name="euroBacked" /></label></div>`;
+}
+
+/** Sliders whose rules the chosen model does not have. */
+const absent = (s: Scenario): readonly Lever[] => s.framework === 'pk' ? ORIGINAL_ONLY : NEW_ONLY;
+
 export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario) => void) {
   const form = $<HTMLFormElement>('#scenario-form');
   const dialog = $<HTMLDialogElement>('#settings');
@@ -102,7 +112,7 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
   for (const k of topics) {
     if (k === 'events') continue;
     pages.insertAdjacentHTML('beforeend', `<div id="set-${k}" role="tabpanel" aria-labelledby="tab-${k}">
-      ${k === 'finance' ? rateControls() : ''}${sections[k].sliders.map((key) => (key === 'entrants' ? entryControls() : '') + slider(key)).join('')}</div>`);
+      ${k === 'finance' ? rateControls() : ''}${k === 'public' ? euroControl() : ''}${sections[k].sliders.map((key) => (key === 'entrants' ? entryControls() : '') + slider(key)).join('')}</div>`);
   }
 
   function display(group: Topic) {
@@ -132,6 +142,8 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
   });
   function read() {
     const changed = standard(getScenario().pace);
+    changed.framework = getScenario().framework;
+    changed.euroBacked = field('euroBacked').checked;
     for (const key of TOGGLE_KEYS) changed.toggles[key] = field(key).checked;
     for (const key of LEVER_KEYS) changed.policy[key] = field(key).valueAsNumber;
     if (!changed.toggles.energyToCalories) changed.policy.diet = LEVERS.diet.initial;
@@ -141,8 +153,17 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
   }
   function refresh() {
     const s = read();
-    const records = s.listingBasis === 'profits';
-    field('entrants').parentElement!.hidden = s.listingBasis === 'steady';
+    const records = s.listingBasis === 'profits', pk = s.framework === 'pk';
+    for (const key of LEVER_KEYS) field(key).closest<HTMLElement>('.lever')!.hidden = absent(s).includes(key);
+    entry.closest<HTMLElement>('.credit-control')!.hidden = pk;
+    $('#euro-control').hidden = !pk;
+    field('aiPremium').closest('label')!.hidden = pk;
+    $('label[for="s-offers"]').textContent = pk ? 'Years of sales firms look back on' : LEVERS.offers.title;
+    $('#hint-offers').textContent = pk ? 'Firms expect sales to grow as they have on average over these years, and order buildings and machines for that.' : hints.offers;
+    $('#hint-payout').textContent = pk ? 'Only for states without their own money. The others pay the UBI that lets everything their country makes be sold.' : hints.payout;
+    field('flows').min = pk ? '30' : String(LEVERS.flows.min);
+    $('#hint-flows').textContent = pk ? 'How much foreigners lend a country each year for what it buys beyond its own earnings. At 100% it is what the original model estimates. A country that wants more sees its currency fall and its prices rise.' : hints.flows;
+    field('entrants').parentElement!.hidden = pk || s.listingBasis === 'steady';
     $('#steady-help').hidden = s.listingBasis !== 'steady';
     $('label[for="s-entrants"]').textContent = records ? 'New record profit earned by private firms' : LEVERS.entrants.title;
     $('#hint-entrants').textContent = records ? 'Only profits above the previous record count. New firms own this share of the increase before they join the fund.' : hints.entrants;
@@ -171,6 +192,7 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
   form.oninput = refresh;
   function populate(s: Scenario) {
     for (const key of TOGGLE_KEYS) field(key).checked = s.toggles[key];
+    field('euroBacked').checked = s.euroBacked;
     for (const key of LEVER_KEYS) field(key).valueAsNumber = s.policy[key];
     entry.value = s.listingBasis;
     episode.value = s.rates.mode === 'historical' ? String(s.rates.episode) : '';
@@ -195,7 +217,7 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
     if (e.target.closest('[data-build-settings]')) open('build');
     if (e.target.closest('[data-energy-settings]')) open('energy');
   });
-  $('#reset-settings').onclick = () => populate(standard(getScenario().pace));
+  $('#reset-settings').onclick = () => populate({ ...standard(getScenario().pace), framework: getScenario().framework });
   dialog.addEventListener('close', () => {
     if (dialog.returnValue === 'apply') onApply(read());
   });

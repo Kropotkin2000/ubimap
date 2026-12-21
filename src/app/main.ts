@@ -33,7 +33,8 @@ const [dataset, topology] = await Promise.all([loadDataset(), readData(topologyU
   throw error;
 });
 const modeled = new Set(Object.keys(dataset.countries));
-let state = readLocation(location.hash, modeled);
+// The page opens on the new model. A link without one is a link to the original.
+let state = readLocation(location.hash || '#model=pk', modeled);
 let playback: Playback = { state: 'paused', year: state.year };
 const runner = new ModelRunner();
 const panel = $('#panel'), tooltip = $('#tooltip');
@@ -168,7 +169,9 @@ function render() {
   $('#play').setAttribute('aria-label', action);
   $('#play').title = action;
   $('#play').dataset.state = playback.state;
-  const n = TOGGLE_KEYS.filter((k) => scenario.toggles[k]).length +
+  const pk = scenario.framework === 'pk';
+  $('#model').setAttribute('aria-checked', String(pk));
+  const n = Number(pk && scenario.euroBacked) + TOGGLE_KEYS.filter((k) => scenario.toggles[k]).length +
     LEVER_KEYS.filter((k) => scenario.policy[k] !== LEVERS[k].initial).length + Number(scenario.rates.mode === 'historical') +
     Number(scenario.listingBasis !== 'investment');
   $('#option-count').textContent = String(n);
@@ -262,6 +265,7 @@ for (const tab of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
   tab.onclick = () => setMetric(tab.dataset.view as Metric);
 }
 $('#early').onclick = () => loadScenario(otherRobots(state.scenario));
+$('#model').onclick = () => loadScenario({ ...state.scenario, framework: state.scenario.framework === 'pk' ? 'original' : 'pk' });
 for (const pace of PACES) {
   $<HTMLInputElement>(`input[name="pace"][value="${pace}"]`).onchange = () => loadScenario({ ...state.scenario, pace });
 }

@@ -4,6 +4,8 @@ import { depthEvidence, foreignDepth, fundingMix } from '../data/external';
 import { minesPanel } from './mines-panel';
 import { batteryPanel } from './battery-panel';
 import { climatePanel } from './climate-panel';
+import { unemployment, working } from '../model/outcomes';
+import { besideOriginal, moneyPanel } from './money-panel';
 import { growthPanel } from './history-panel';
 import { windPanel } from './wind-panel';
 import { premisesPanel } from './premises-panel';
@@ -205,15 +207,17 @@ function funding(view: View, row: CountryYear) {
     ['Ordinary taxes', r.ordinary], ['Business profits', r.business], ['Robots, AI & manufacturers', r.machines], ['Resource rents', r.resourceRent],
     ['Sovereign fund & foreign taxes', r.sovereignFund + r.foreignIncome],
   ];
-  const surplus = Math.max(0, gross - row.publicSpending);
+  const created = row.pk?.extraUbi ?? 0;
+  const surplus = Math.max(0, gross - row.publicSpending - created);
   const budget: [string, string][] = [
     ['Total revenue', monthly(gross)], ['Services & benefits needed', monthly(row.publicSpending - row.budget.interest)],
     ['Debt interest', monthly(row.budget.interest)], ['Budget before borrowing', monthly(gross - row.publicSpending)],
   ];
-  if (row.budget.borrowed > 0) budget.push(['Borrowed for services', monthly(row.budget.borrowed)]);
+  if (created > 0) budget.push(['UBI added so that all output sells', monthly(created)]);
+  if (row.budget.borrowed > 0) budget.push([row.pk ? 'Added to public debt' : 'Borrowed for services', monthly(row.budget.borrowed)]);
   if (row.budget.state === 'shortfall') budget.push(['Unfunded services', monthly(row.serviceShortfall)]);
   if (row.budget.repaid > 0) budget.push(['Surplus used to repay debt', monthly(row.budget.repaid)]);
-  const retained = surplus - row.budget.repaid - (row.ubiPool - row.transfers);
+  const retained = surplus - row.budget.repaid - (row.ubiPool - row.transfers - created);
   if (retained > 1) budget.push(['Surplus kept for other uses', monthly(retained)]);
   if (row.transfers !== 0) {
     budget.push(['Domestic UBI contribution', monthly(row.ubiPool - row.transfers)], ['EU transfer, net', monthly(row.transfers)]);
@@ -221,7 +225,7 @@ function funding(view: View, row: CountryYear) {
   budget.push(['Paid per resident', monthly(row.ubiPool)], ['Gross public debt / GDP', pct(row.budget.debt / row.gdp, 1)]);
   return note('Per resident per month, in 2026 US purchasing power.') +
     stackedBar(sources.map(([label, value], i) => ({ label, value, color: fundingColors[i]!, display: monthly(value) }))) +
-    facts(budget) + note(`Payments start after ${pct(p.ubiTriggerDisplacement)} of tasks are automated and phase in over ${p.ubiPhaseInYears} years. Up to ${pct(p.ubiShareOfSurplus)} of the surplus after services and interest is distributed. Borrowing can cover services only. Machine taxes exclude the cost of replacing worn equipment.`);
+    facts(budget) + (row.pk?.ownCurrency ? note('This state issues its own money, so it never runs out of it. It pays the UBI that lets everything the country can make be sold, up to the point where imports would exceed what foreigners lend. What taxes do not cover adds to public debt, and to people’s deposits by the same amount.') : note(`Payments start after ${pct(p.ubiTriggerDisplacement)} of tasks are automated and phase in over ${p.ubiPhaseInYears} years. Up to ${pct(p.ubiShareOfSurplus)} of the surplus after services and interest is distributed. Borrowing can cover services only. Machine taxes exclude the cost of replacing worn equipment.`));
 }
 
 function country(view: View, c: CountryInput): Rendered {
@@ -257,12 +261,12 @@ function country(view: View, c: CountryInput): Rendered {
     `<div class="program"><i class="${row.ubiPool > 0 ? 'on' : ''}"></i>${status}</div>` +
     tiles([focused ? ['UBI / month', money(monthly)] : ['Automated work', pct(row.displacement)],
       metric === 'prices' ? ['Automated work', pct(row.displacement)] : ['Cost of living', times(row.priceIndex)], ['Population', count(row.pop)]]) +
-    horizonNote(view) + chart.html + whatIf(view);
+    horizonNote(view) + chart.html + whatIf(view) + besideOriginal(view) + moneyPanel(view, [row]);
   const household = facts([
     ['Monthly UBI at local 2026 prices', money(metricValue('local', row, c))], ['Monthly UBI at US prices', money(row.ubiPerPerson / 12)],
     ['Share of 2026 GDP per person', pct(metricValue('share', row, c))], ['Consumption per resident', money(consumption / 12) + '/mo'],
     ['Consumption vs. 2026', times(consumption / base.realConsumptionPerPerson)], ['Housing cost vs. 2026', times(row.shelterPrice)],
-    ['Employed', count(row.jobs.employed)], ['Looking for work', pct(row.jobs.unemployment, 1)], ['Paid hours vs. 2026 schedule', pct(row.hoursShare, 1)],
+    ['Employed', count(working(row))], ['Looking for work', pct(unemployment(row), 1)], ['Paid hours vs. 2026 schedule', pct(row.hoursShare, 1)],
     ['Residents aged 65+', pct(row.olderShare)], ['Office workers’ annual pay', money(row.salary.office)],
     ['Physical workers’ annual pay', money(row.salary.physical)], ['Robots installed', count(row.robots)],
     ['AI worker equivalents', count(row.aiWorkers)], ['Local compute', count(row.computeGw) + ' GW'],
@@ -317,8 +321,8 @@ function world(view: View): Rendered {
   const html = `<div class="panel-head"><h2>World overview</h2>${marker(w.year)}</div>` +
     primary +
     tiles([['Receive UBI', pct(coverage)], focused ? ['Median UBI / mo', money(median)] : ['Automated work', pct(automation)], ['Population', count(w.pop)]]) +
-    horizonNote(view) + chart.html + whatIf(view) +
-    (metric === 'warming' ? heat : '') +
+    horizonNote(view) + chart.html + whatIf(view) + besideOriginal(view) +
+    (metric === 'warming' ? heat : '') + moneyPanel(view, rows) +
     robotPanel(view) + rankingTable(view) +
     worldBuild(view) + powerOrders(rows) + incomeChanges(view) + foodPanel(view) +
     fold('distribution', 'Households & public finances', facts([
@@ -329,8 +333,8 @@ function world(view: View): Rendered {
       ['Gross public debt / GDP', pct(total((r) => r.budget.debt) / w.gdp, 1)],
       ['Economies borrowing for services', String(rows.filter((r) => r.budget.borrowed > 0).length)],
       ['Public service costs unfunded', pct(total((r) => r.serviceShortfall) / total((r) => r.publicSpending), 1)],
-      ['Annual investment share', pct(total((r) => r.investment) / w.gdp)], ['Employed', count(total((r) => r.jobs.employed))],
-      ['Looking for work', pct(total((r) => r.jobs.unemployment * r.laborForce) / total((r) => r.laborForce), 1)],
+      ['Annual investment share', pct(total((r) => r.investment) / w.gdp)], ['Employed', count(total(working))],
+      ['Looking for work', pct(total((r) => unemployment(r) * r.laborForce) / total((r) => r.laborForce), 1)],
       ['Paid hours vs. 2026 schedule', pct(total((r) => r.hoursShare * r.jobs.employed) / total((r) => r.jobs.employed), 1)],
       ['Residents aged 65+', pct(total((r) => r.pop * r.olderShare) / w.pop)],
     ]) + note('Every resident of a paying country gets the same amount. The median includes residents who receive zero. Consumption includes public services.')) +
@@ -378,7 +382,7 @@ function world(view: View): Rendered {
     batteryPanel(w, rows) +
     fuelPanel(w, rows) +
     fold('scope', 'Scope & checks', note(`This projection covers ${rows.length} economies trading with one another. It uses UN medium population projections and IMF trade links. Select a country to inspect its sources, assumptions and estimates.`) +
-      facts([['Automation trigger', pct(result.params.ubiTriggerDisplacement)], ['Share of surplus distributed', pct(result.params.ubiShareOfSurplus)],
+      facts([['Model', result.params.framework === 'pk' ? 'Post-Keynesian' : 'Original'], ['Automation trigger', pct(result.params.ubiTriggerDisplacement)], ['Share of surplus distributed', pct(result.params.ubiShareOfSurplus)],
         ['Office task ceiling', pct(result.params.automatableMax)], ['Physical task ceiling', pct(result.params.toggles.earlyRobots ? 0.99 : result.params.automatableMax)], ['Market clearing', w.solver.status === 'converged' ? 'Converged' : 'Approximate'],
         ['Model warnings this year', String(result.issues.filter((issue) => issue.year === w.year).length)]]) +
       note('The checks detect inconsistent accounts and physical limits. They cannot establish how likely a scenario is.'));

@@ -10,6 +10,7 @@ const hourly = (x: number) => x < 1000 ? '$' + x.toFixed(2) : money(x);
 
 export function jobsView(view: View, rows: CountryYear[], c?: CountryInput) {
   const x = jobOutcomes(rows);
+  const pk = rows[0]!.pk !== undefined;
   const caption = count(x.seeking) + ' people looking for work out of ' + count(x.active) + ' in the labor force';
   const display = hero('Unemployment', pct(x.unemployment, 1), '', caption) +
     tiles([['Employed', count(x.employed)], ['Office roles', count(x.office)], ['Hands-on', count(x.physical)]]);
@@ -29,12 +30,13 @@ export function jobsView(view: View, rows: CountryYear[], c?: CountryInput) {
     note('Receiving income can make a shorter week or time away from work affordable. Workers can come back as earnings or transfers change. The response is especially uncertain at high UBI levels.') +
     '<p class="sources"><a target="_blank" rel="noopener" href="https://doi.org/10.1093/qje/qjag042">US cash-transfer experiment ↗</a></p>';
   const details = careerPanel(rows) + fold('job-changes', 'Who found or left work', moves, true) +
-    fold('participation', 'Who stopped working or looking?', participation, true) +
+    (pk ? '' : fold('participation', 'Who stopped working or looking?', participation, true)) +
     fold('job-hours', 'Work week & gross hourly pay', facts([
       ['Office hours per week', hours(x.weekOffice)], ['Hands-on hours per week', hours(x.weekPhysical)],
       ['Office pay per hour', hourly(x.hourlyOffice)], ['Hands-on pay per hour', hourly(x.hourlyPhysical)],
     ]) + note('Hourly pay divides annual gross employee earnings by 52 weeks of average hours worked, in 2026 US purchasing power. Shorter schedules and time spent looking for work affect production separately.'), true) +
-    fold('occupation-fit', 'How workers choose a job', (c ? facts([
+    (pk ? fold('hiring', 'How firms hire', note('Firms hire for what they can sell. Machines first do the tasks they are able to do, as far as there are machines and power for them. People do the rest. Those left without work move to the other kind of job when it is short of people. Nobody is assumed to leave work because of UBI.') +
+      note('Pay is the share of the work’s value that it was in 2026. For a task a machine can do, that value is no more than what the machine costs.'), true) : fold('occupation-fit', 'How workers choose a job', (c ? facts([
       ['Office tasks per worker at equal hours', times(rows[0]!.jobs.officeFit)],
       ['Hands-on tasks per worker at equal hours', times(rows[0]!.jobs.physicalFit)],
     ]) + note('These figures compare the mix of people in each field with 2026 at the same hours and technology.') : '') +
@@ -42,8 +44,8 @@ export function jobsView(view: View, rows: CountryYear[], c?: CountryInput) {
     note('People differ in their strengths. As more move into a field, new entrants may need more time for the same tasks. People who stay in a shrinking field tend to be better matched to it.') +
     note('Each year, new offers get ' + pct(1 / view.result.params.offerYears, 1) + ' weight. The rest comes from earlier expectations. In 188 historical comparisons, this kind of adjustment barely improved on leaving the job mix unchanged.') +
     note('A 1% improvement in pay for the same tasks raises the odds of choosing that job by about ' + view.result.params.jobChoice +
-      '%. Retraining and job searches slow the change. The response is a scenario assumption.')) +
-    fold('job-method', 'How jobs change', (c ? facts([
+      '%. Retraining and job searches slow the change. The response is a scenario assumption.'))) +
+    (pk ? '' : fold('job-method', 'How jobs change', (c ? facts([
       ['Starting unemployment', pct(c.work.unemployment, 1) + ' · ILO ' + c.work.rateYear],
       ['Searching a year or longer', pct(c.work.longTerm, 1)],
       ['Search duration source', c.work.durationYear ? 'ILOSTAT ' + c.work.durationYear : 'Median of reporting countries'],
@@ -55,6 +57,6 @@ export function jobsView(view: View, rows: CountryYear[], c?: CountryInput) {
     ])) + note('Missing search durations use the median of reporting countries. Missing hours by occupation use the national average. The world rate weights countries by their labor force.') +
     note('Hiring and job loss initially balance. When machines take over more tasks and full-time pay for that work falls, some workers need a new match. Bigger gaps in take-home pay encourage people to retrain. Some find work within the year, others keep looking.') +
     note('Search duration is used to estimate hiring chances. The base yearly adjustment toward better-paid jobs is ' + pct(view.result.params.retrainRate, 1) + '. These assumptions are uncertain, especially during rapid automation.') +
-    '<p class="sources"><a target="_blank" rel="noopener" href="https://ilostat.ilo.org/topics/unemployment-and-labour-underutilization/">ILOSTAT unemployment ↗</a> · <a target="_blank" rel="noopener" href="https://www.bls.gov/emp/tables/occupational-separations-and-openings.htm">US job transfers ↗</a></p>');
+    '<p class="sources"><a target="_blank" rel="noopener" href="https://ilostat.ilo.org/topics/unemployment-and-labour-underutilization/">ILOSTAT unemployment ↗</a> · <a target="_blank" rel="noopener" href="https://www.bls.gov/emp/tables/occupational-separations-and-openings.htm">US job transfers ↗</a></p>'));
   return { display, details };
 }

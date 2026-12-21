@@ -5,12 +5,12 @@ import type { CountryYear, SimulationResult } from './types';
 const close = (x: number, y: number) => Number.isFinite(x) && Number.isFinite(y) &&
   Math.abs(x - y) <= 1e-7 * Math.max(1, Math.abs(y));
 
-function validQuote(q: Quote, previous?: Quote) {
+function validQuote(q: Quote, previous?: Quote, paidOut = false) {
   const values = [q.price, q.totalReturn, q.dividend, q.cashPaid, q.earningsPerShare, q.issuance, q.listings, q.capitalization];
-  if (!values.every(Number.isFinite) || !(q.price > 0 && q.totalReturn > 0 && q.dividend >= 0 &&
-    q.cashPaid >= 0 && q.issuance >= 0 && q.listings >= 0 && q.capitalization > 0)) return false;
+  if (!values.every(Number.isFinite) || !((q.price > 0 && q.totalReturn > 0 || paidOut && q.price >= 0 && q.totalReturn >= 0) && q.dividend >= 0 &&
+    q.cashPaid >= 0 && q.issuance >= 0 && q.listings >= 0 && (q.capitalization > 0 || paidOut && q.price === 0))) return false;
   return previous
-    ? close(q.totalReturn, previous.totalReturn * (q.price + q.dividend) / previous.price) &&
+    ? (previous.price > 0 ? close(q.totalReturn, previous.totalReturn * (q.price + q.dividend) / previous.price) : q.totalReturn === 0) &&
       close(q.cashPaid, previous.cashPaid + q.dividend)
     : q.totalReturn === 100 && q.price === 100 && q.cashPaid === 0;
 }
@@ -59,7 +59,7 @@ export function checkMarkets(
         !close(b.taxes, row.revenue.machines + row.revenue.resourceRent + row.revenue.business)) {
       error('business-income', year, 'business taxes, depreciation, net income or cash flow do not reconcile', iso);
     }
-    if (!validQuote(x, before?.stock) || x.weight < 0 || !close(x.capitalization, x.price * x.shares / 100) ||
+    if (!validQuote(x, before?.stock, paidOut) || x.weight < 0 || !close(x.capitalization, x.price * x.shares / 100) ||
         !close(x.weight * stock.capitalization, history[0]!.stock.weight * x.capitalization)) {
       error('stock-price', year, 'share price, ownership or dividend return is inconsistent', iso);
     }
@@ -120,11 +120,11 @@ export function checkMarkets(
         x.raised < 0 || x.shares < old.shares - 1e-9) {
       error('issuance', year, 'new listings, primary issuance and retained profits do not reconcile', iso);
     }
-    const units = old.weight / old.price;
+    const units = old.price > 0 ? old.weight / old.price : history[0]!.stock.weight * old.shares / 100 / prior!.capitalization;
     price += units * x.price;
     dividends += units * x.dividend;
     earnings += units * x.earningsPerShare;
-    total += old.weight * x.totalReturn / old.totalReturn;
+    total += paidOut ? units * (x.price + x.dividend) : old.weight * x.totalReturn / old.totalReturn;
   }
   if (!validQuote(stock, prior) || !close(weights, 1) || !close(cap, stock.capitalization) ||
       !close(stock.dividend, (prior?.price ?? 1) * dividends) ||

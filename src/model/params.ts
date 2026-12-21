@@ -39,6 +39,11 @@ export interface Params {
   framework: Framework;
   /** Share of the rise in owners' paid-out income since 2026 that they spend ('pk' only). A declared unknown. */
   ownersSpending: number;
+  /** Share of what machines save that firms pass on in lower prices ('pk' only). At 0 owners keep all
+   * of it. At 1 competition holds the margin on cost at its 2026 size. A declared unknown. */
+  passThrough: number;
+  /** Euro states can borrow whatever they need, as if each issued the money ('pk' only). */
+  euroBacked: boolean;
   startYear: number;
   endYear: number;
   toggles: Toggles;
@@ -310,6 +315,8 @@ export interface Params {
 const BASE: Params = {
   framework: 'original',
   ownersSpending: 0,
+  passThrough: 0,
+  euroBacked: false,
   startYear: FIRST_YEAR,
   endYear: LAST_YEAR,
   rates: { mode: 'neutral' },
@@ -527,6 +534,7 @@ export function makeParams(pace: Pace = 'base', toggles: Partial<Toggles> = {}, 
 export function checkParams(p: Params) {
   if (p.framework !== 'original' && p.framework !== 'pk') throw new RangeError('Choose framework original or pk');
   if (!(p.ownersSpending >= 0 && p.ownersSpending <= 1)) throw new RangeError('Owners spending scale must be between 0 and 1');
+  if (!(p.passThrough >= 0 && p.passThrough <= 1)) throw new RangeError('The share of costs passed on must be between 0 and 1');
   if (!(p.externalScale >= 0 && Number.isFinite(p.externalScale))) throw new RangeError('Check cross-border funding scale');
   if (p.startYear !== FIRST_YEAR || !Number.isInteger(p.endYear) || p.endYear < p.startYear || p.endYear > LAST_YEAR) {
     throw new RangeError(`Simulation years must start in ${FIRST_YEAR} and end by ${LAST_YEAR}`);

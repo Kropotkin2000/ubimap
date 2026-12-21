@@ -98,13 +98,13 @@ option { color: var(--ink); background: var(--surface) }
 .view-tabs { gap: 4px }
 .view-tabs button { font-size: 13px; font-weight: 550; height: 100%; padding: 3px 12px 0; color: #c3d6d8; border-bottom: 3px solid transparent }
 .view-tabs button[aria-pressed=true] { border-color: #9ce3cb; color: #fff }
-.view-tabs button:hover, #early:hover { color: #fff }
-#early { min-height: 34px; font-size: 12px; font-weight: 500; color: #ccdcdd; white-space: nowrap; gap: 7px }
-#early i { width: 26px; height: 15px; border-radius: 11px; background: #527076; position: relative; flex: none }
-#early i::after { content: ''; position: absolute; width: 11px; height: 11px; border-radius: 50%; left: 2px; top: 2px; background: #fff }
-#early[aria-checked=true] { color: #a9f1dc }
-#early[aria-checked=true] i { background: #9ce3cb }
-#early[aria-checked=true] i::after { left: 13px; background: #102f36 }
+.view-tabs button:hover, #early:hover, #model:hover { color: #fff }
+#early, #model { min-height: 34px; font-size: 12px; font-weight: 500; color: #ccdcdd; white-space: nowrap; gap: 7px }
+#early i, #model i { width: 26px; height: 15px; border-radius: 11px; background: #527076; position: relative; flex: none }
+#early i::after, #model i::after { content: ''; position: absolute; width: 11px; height: 11px; border-radius: 50%; left: 2px; top: 2px; background: #fff }
+#early[aria-checked=true], #model[aria-checked=true] { color: #a9f1dc }
+#early[aria-checked=true] i, #model[aria-checked=true] i { background: #9ce3cb }
+#early[aria-checked=true] i::after, #model[aria-checked=true] i::after { left: 13px; background: #102f36 }
 .search {
   position: relative; display: flex; align-items: center; gap: 10px; padding: 0 12px; height: 37px;
   margin: 0 auto; width: clamp(220px, 26vw, 390px); color: #cbdddf; border: 1px solid #446169;
@@ -449,7 +449,7 @@ dialog form { display: flex; flex-direction: column; max-height: calc(92dvh - 2p
   nav .scenario-button > span:first-of-type, .brand img { display: none }
   nav { gap: 4px }
   .brand { font-size: 24px }
-  #early { font-size: 11px }
+  #early, #model { font-size: 11px }
 }
 @media (min-width: 801px) and (max-width: 920px) {
   main { grid-template-columns: minmax(0,1fr) 350px }
@@ -512,7 +512,7 @@ dialog form { display: flex; flex-direction: column; max-height: calc(92dvh - 2p
   .topbar { gap: 0 10px; padding: 0 12px }
   .view-tabs { gap: 0 }
   .view-tabs button { padding: 3px 9px 0 }
-  #early { font-size: 11px }
+  #early, #model { font-size: 11px }
   .brand { font-size: 23px; gap: 5px }
   .brand img { width: 26px; height: 26px }
   .search { padding: 0 8px; gap: 5px }
@@ -560,9 +560,9 @@ dialog form { display: flex; flex-direction: column; max-height: calc(92dvh - 2p
   .topbar { gap: 0 8px }
   .views { gap: 5px }
   .view-tabs button { padding: 3px 6px 0; font-size: 12px }
-  #early { gap: 4px; font-size: 10.5px }
-  #early i { width: 22px }
-  #early[aria-checked=true] i::after { left: 9px }
+  #early, #model { gap: 4px; font-size: 10.5px }
+  #early i, #model i { width: 22px }
+  #early[aria-checked=true] i::after, #model[aria-checked=true] i::after { left: 9px }
   .brand { font-size: 21px }
   .search { min-width: 82px }
   .search input::placeholder { font-size: 12px }
@@ -790,3 +790,9 @@ details[open] > summary:focus-visible + .detail { padding-top: 5px }
 .entry-run { background: var(--pale); border-radius: 6px }
 .entry-run:hover { text-decoration: underline }
 .entry-option + .note { margin-top: 12px }
+
+/* The new model beside the original */
+.beside { margin: 12px 0 4px; font-variant-numeric: tabular-nums }
+.beside th, .beside td { padding: 6px 4px; text-align: right; font-weight: 490; border-bottom: 1px solid var(--grid) }
+.beside th:first-child { text-align: left; padding-left: 0; color: var(--muted) }
+.beside td:nth-child(2) { font-weight: 640 }

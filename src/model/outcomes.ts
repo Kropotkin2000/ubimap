@@ -62,6 +62,10 @@ export function taskShares(rows: CountryYear[]) {
   };
 }
 
+/** People counted in a job. In 'pk' firms hire only for what they sell, so some of them have no work. */
+export const working = (r: CountryYear) => r.jobs.employed - (r.jobless ?? 0);
+export const unemployment = (r: CountryYear) => r.jobless === undefined ? r.jobs.unemployment : 1 - working(r) / r.laborForce;
+
 /** Unemployment uses the whole labor force. Hours and hourly gross
  * earnings use employee counts for the corresponding occupation. */
 export function jobOutcomes(rows: CountryYear[]) {
@@ -78,9 +82,9 @@ export function jobOutcomes(rows: CountryYear[]) {
     returned += n * (f.outside.office + f.outside.physical + f.outside.seeking);
     resumedSearch += n * f.outside.seeking;
     stoppedSearch += n * f.seeking.outside;
-    employed += j.employed;
-    office += j.employed * r.thinkerShare;
-    seeking += r.laborForce * j.unemployment;
+    employed += working(r);
+    office += r.pk ? r.pk.hired.office : j.employed * r.thinkerShare;
+    seeking += r.laborForce * unemployment(r);
     hired += n * (f.seeking.office + f.seeking.physical);
     started += n * (f.office.seeking + f.physical.seeking);
     continued += n * f.seeking.seeking;

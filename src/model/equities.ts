@@ -141,7 +141,8 @@ export function countryQuote(
     return {
       financing: 'self_funded', basis: { method: 'reference' }, price, dividend, earningsPerShare: earnings,
       issuance: 0, listings: 0, shares: last.shares, weight: 0, capitalization: price * last.shares / 100,
-      totalReturn: last.totalReturn * (price + dividend) / last.price, cashPaid: last.cashPaid + dividend,
+      // A year without profit leaves nothing of what was held before it.
+      totalReturn: last.price > 0 ? last.totalReturn * (price + dividend) / last.price : 0, cashPaid: last.cashPaid + dividend,
       peakEarnings: Math.max(last.peakEarnings, earnings), normalized: earnings, raised: 0, retained: earnings - dividend,
     };
   }
@@ -208,7 +209,8 @@ export function worldQuote(
   let newMoney = 0, newFirms = 0;
   for (const [i, quote] of current.entries()) {
     const old = before[i]!;
-    const units = previous.price * old.weight / old.price;
+    const units = old.price > 0 ? previous.price * old.weight / old.price :
+      previous.price * baseWeights[i]! * old.shares / 100 / previous.capitalization;
     price += units * quote.price;
     dividend += units * quote.dividend;
     earningsPerShare += units * quote.earningsPerShare;

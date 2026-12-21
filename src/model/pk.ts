@@ -28,6 +28,21 @@ export function kindWork(machine: number, human: number, need: number, automatab
   return { tasks, byMachine, byPeople, employed: byPeople / human, mix };
 }
 
+/** Where a falling function crosses zero between 0, where it is above, and 1, where it is below. */
+export function root(f: (x: number) => number) {
+  let a = 0, b = 1, fa = f(0), fb = f(1), side = 0;
+  for (let k = 0; k < 100 && b - a > Number.EPSILON; k++) {
+    const x = (a * fb - b * fa) / (fb - fa), y = f(x);
+    if (y === 0) return x;
+    if (y > 0) { a = x; fa = y; if (side > 0) fb /= 2; side = 1; }
+    else { b = x; fb = y; if (side < 0) fa /= 2; side = -1; }
+    if (Math.abs(y) <= 1e-13 * Math.max(Math.abs(fa), Math.abs(fb))) break;
+  }
+  const x = (a * fb - b * fa) / (fb - fa);
+  f(x);
+  return x;
+}
+
 /** Industrial electricity against the robot fleet, with fixed proportions.
  * The plant runs at the smaller of what physical work and buildings allow.
  * Same accounts as `physicalLoad`, without the production-function exponent. */
@@ -66,8 +81,20 @@ export interface PkAccount {
   /** Bill for AI services, and the general sector's sales less every booked cost. */
   aiBill: number;
   profit: number;
-  /** Share of each private purchase that was filled: one when capacity was not full. */
+  /** Share of each private purchase that was filled, and the part of that due to full capacity. The rest
+   * is the country's own: imports above what foreigners will lend push its currency down until they fit. */
   filled: number;
+  capacityFilled: number;
+  /** What foreigners would lend the country this year. */
+  lent: number;
+  /** This year's price of general output in the country's money over last year's, its level (2026 = 1), and
+   * what pay for tasks no machine can do is worth over its 2026 share, through savings passed on in prices. */
+  priceChange: number;
+  priceLevel: number;
+  payGain: number;
+  /** Interest the state pays to those who hold its debt, and firms pay to their banks. */
+  bondIncome: number;
+  loanInterest: number;
   /** Orders for buildings and equipment before that share was applied. */
   wantedInvestment: number;
   /** Demand for the country's general output: sales plus what could not be filled. */
