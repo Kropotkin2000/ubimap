@@ -33,7 +33,7 @@ export function changedSettings(s: Scenario, group: Topic) {
 
 const hints: Record<Lever, string> = {
   owners: 'Nobody knows how much of the profit from machines their owners will spend. At 0% they spend as much as in 2026 and save the rest. At 100% they spend every extra dollar paid out to them.',
-  passOn: 'When machines cut costs, competition can force prices down. At 0% owners keep the saving as profit. At 100% prices fall until the margin on cost is what it was in 2026. Prices then fall in money, debts weigh more and pay for work no machine can do buys more.',
+  passOn: 'When machines cut costs, competition can force prices down. At 0% owners keep the saving as profit. At 100% prices fall by the whole saving per person in the workforce. Pay for work no machine can do then buys more, and debts weigh more. People without work gain nothing from it, as they have no pay.',
   refuse: 'People get the UBI with or without a job, so they can turn down poor pay. At 100% a job must pay at least as much as the UBI. At 0% people take any pay that covers food. Nobody knows where people would draw the line.',
   payout: 'The available surplus excludes public services and interest. UBI rises only after rollout begins.',
   tax: 'Applies to machine income after replacement costs. Collection varies by country.',

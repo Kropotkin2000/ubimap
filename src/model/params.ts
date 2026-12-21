@@ -40,7 +40,8 @@ export interface Params {
   /** Share of the rise in owners' paid-out income since 2026 that they spend ('pk' only). A declared unknown. */
   ownersSpending: number;
   /** Share of what machines save that firms pass on in lower prices ('pk' only). At 0 owners keep all
-   * of it. At 1 competition holds the margin on cost at its 2026 size. A declared unknown. */
+   * of it. At 1 prices fall by all the savings per person in the workforce, which
+   * holds the margin on cost at its 2026 size when everyone has work no machine can do. A declared unknown. */
   passThrough: number;
   /** Least yearly pay people work for, over the yearly UBI they get with or without a job ('pk' only). A declared unknown. */
   payAgainstUbi: number;

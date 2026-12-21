@@ -706,7 +706,7 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       const b = r.budget;
       const before = result.countries[iso3]![t - 1];
       const lastDebt = before ? (before.budget.debt + before.budget.borrowed - before.budget.repaid) / (k?.priceChange ?? 1) : c.publicDebtShare * c.gdp;
-      const financing = financingLimit(c, b.debt, before?.gdp ?? c.gdp, t, P, expectedRates.coupon + (k ? k.priceChange - 1 : 0));
+      const financing = financingLimit(c, b.debt, before?.gdp ?? c.gdp, t, P, expectedRates.coupon);
       const cashTolerance = REL_TOL * Math.max(1, r.gdp);
       if (!close(b.debt, lastDebt) || !close(b.interest, financing.interest) || b.debt < 0 ||
           b.borrowed < 0 || (!k?.ownCurrency && b.borrowed > financing.limit + cashTolerance) || b.repaid < 0 || b.repaid > b.debt + cashTolerance ||

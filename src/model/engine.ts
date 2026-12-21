@@ -811,14 +811,20 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const costBeforeMetal = expectedWork && normalPay ? normalPay.map((x, i) =>
       at(expectedWork, i).q - x.proceeds + at(fuelRun.purchases, i) + at(retirements, i).business + at(retirements, i).wear.robots) : [];
     if (expectedWork && normalPay && dt) {
+      // Pay before any gain if the whole workforce had work no machine can do.
+      const everyone = normalPay.map((x, i) => at(wageShare.office, i) * x.top.office * at(officePeople, i) +
+        at(wageShare.physical, i) * x.top.physical * at(physicalPeople, i));
       for (let i = 0; i < n; i++) {
         const q = at(expectedWork, i).q, cost = at(costBeforeMetal, i) / q + at(metalPerUnit, i), saved = at(unitCost0, i) - cost;
-        // Passing on every saving keeps the margin on cost at its 2026 size. Owners bear a rise in cost.
-        if (saved > 0) payGain[i] = 1 + P.passThrough * saved * q / at(normalPay, i).safe;
+        // Prices fall by what the savings come to per person in the workforce. Those with work no machine can
+        // do gain it, since their money pay does not fall. Those without have no pay to keep: their part stays
+        // with owners, unless the state pays it out. At full work the margin on cost keeps its 2026 size.
+        // Owners bear a rise in cost.
+        if (saved > 0) payGain[i] = 1 + P.passThrough * saved * q / at(everyone, i);
       }
       for (const money of new Set(currency)) {
         const members = inputs.flatMap((_, i) => currency[i] === money ? [i] : []);
-        const pays = (gain: number[]) => total(members.map((i) => at(gain, i) * at(normalPay, i).safe));
+        const pays = (gain: number[]) => total(members.map((i) => at(gain, i) * at(everyone, i)));
         // Orders above what could be bought bid the price up. The issuer's stand for all who use its money.
         const issuing = members.find((i) => at(issuer, i)) ?? members[0]!;
         for (const i of members) {
@@ -832,8 +838,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       }
       payGain.forEach((x, i) => { lastGain[i] = x; });
     }
-    // Lenders' real rate plus the year's inflation. Cash pays nothing, so no money rate is below zero.
-    const limits = each((c, i) => financingLimit(c, at(debt, i), countries[c.iso3]!.at(-1)?.gdp ?? c.gdp, dt, P, borrowing.coupon + at(priceChange, i) - 1));
+    // The central bank sets the money rate. Lenders gain when prices fall and lose when they rise.
+    const limits = each((c, i) => financingLimit(c, at(debt, i), countries[c.iso3]!.at(-1)?.gdp ?? c.gdp, dt, P, borrowing.coupon));
     const expectedPay = expectedWork ? payAt(expectedWork) : undefined;
     const thinkingPay = each((_, i) => (1 - a) * at(output, i) * (made[i] as (typeof made)[number]).work.thinkingShare);
     const physicalPay = each((_, i) => ((1 - a) * at(output, i) - at(thinkingPay, i)) * at(retained, i));
@@ -1659,9 +1665,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
             rev.machines - rev.business - rev.resourceRent - wear;
           const abroad = inc.foreign - rev.foreignIncome - rev.sovereignFund;
           // Firms pay their banks what the state pays its lenders. Banks belong to owners.
-          // What only makes up for the year's inflation is not income to a lender, nor a cost to a borrower.
-          const madeUp = Math.max(0, at(priceChange, i) - 1), moneyRate = at(debt, i) > 0 ? limit.interest / at(debt, i) : 0;
-          const loanInterest = Math.max(0, moneyRate - madeUp) * at(bankLoans, i);
+          const moneyRate = at(debt, i) > 0 ? limit.interest / at(debt, i) : 0, loanInterest = moneyRate * at(bankLoans, i);
           const distributed = at(payoutRatio, i) * Math.max(0, earnings + abroad - loanInterest) + loanInterest;
           // Interest on public debt is income to those who hold it. It buys nothing by itself.
           const bond = limit.interest, services = obligations - bond;
@@ -1681,7 +1685,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           }
           let extra = at(extraUbi, i), ration = at(rations, i);
           const base = at(ownersBase, i) * at(pop, i) * at(currentIndex, i);
-          const realBond = Math.max(0, bond - madeUp * at(debt, i)), gain = distributed + other - bond + realBond - at(owners0, i);
+          const gain = distributed + other - at(owners0, i);
           const spendAt = (k: number) => {
             const due = obligations + extra;
             const fixed = at(pooling, i) + extra + at(wageSpending, i) * takeHome + base + k * gain, slope = ration * k * keep;
@@ -1697,8 +1701,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
                 const missing = (spent: number) => bond - fixedRevenue - borrowed - tau * spent;
                 if (missing(consumption) > 0) {
                   consumption = ration * (fixed - k * missing(0)) / (1 - slope - ration * k * tau);
-                  // Lenders' loss of real income ends once they get less than makes up for inflation.
-                  if (missing(consumption) > realBond) consumption = ration * (fixed - k * realBond) / (1 - slope);
+                  if (missing(consumption) > bond) consumption = ration * (fixed - k * bond) / (1 - slope);
                 }
               }
             }

@@ -245,9 +245,10 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
   it('has machines do no less of the work when they are able to do more of it', () => {
     const share = (automatableMax: number) => {
       const { result } = run({ framework: 'pk', automatableMax, endYear: 2075 });
-      const rows = result.inputs.map((c) => result.countries[c.iso3]!.at(-1)!);
-      const total = (f: (k: PkAccount) => number) => rows.reduce((s, r) => s + f(r.pk!), 0);
-      return (['office', 'physical'] as const).map((role) => total((k) => k.byMachine[role]) / total((k) => k.byMachine[role] + k.byPeople[role]));
+      // Shares swing from year to year with investment, so compare the mean of all years.
+      const rows = result.inputs.flatMap((c) => result.countries[c.iso3]!);
+      const mean = (f: (k: PkAccount) => number) => rows.reduce((s, r) => s + f(r.pk!), 0) / rows.length;
+      return (['office', 'physical'] as const).map((role) => mean((k) => k.byMachine[role] / (k.byMachine[role] + k.byPeople[role])));
     };
     const some = share(0.95), all = share(0.999);
     expect(all[0]!).toBeGreaterThan(some[0]!);
@@ -263,14 +264,19 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
     });
   });
 
-  it('lets prices fall far when competition passes savings on, and pays the gain to work no machine can do', () => {
+  it('lets prices fall as far as pay for work no machine can do gains, and no further', () => {
     const [kept, , passed] = runs;
     for (const iso of ['USA', 'DEU', 'JPN']) {
       const a = kept!.result.countries[iso]!, b = passed!.result.countries[iso]!;
       const t = a.findIndex((r) => r.year === 2036);
-      expect(b[t]!.pk!.priceLevel).toBeLessThan(a[t]!.pk!.priceLevel / 2);
-      expect(b[t]!.payThinking).toBeGreaterThan(2 * a[t]!.payThinking);
+      expect(b[t]!.pk!.priceLevel).toBeLessThan(a[t]!.pk!.priceLevel);
+      expect(b[t]!.payThinking).toBeGreaterThan(a[t]!.payThinking);
       for (const r of b) expect(r.pk!.payGain).toBeGreaterThanOrEqual(1);
+      // Money pay for that work stays put, but for what past overspending added to prices.
+      if (iso === 'JPN') b.reduce((spent, r) => {
+        expect(near(r.pk!.priceLevel * r.pk!.payGain, spent, 1e-9), `${iso} ${r.year}`).toBe(true);
+        return spent / r.pk!.filled;
+      }, 1);
     }
   });
 
