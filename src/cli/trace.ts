@@ -1,10 +1,14 @@
 import { traceYear } from '../model/diagnostics';
-import { options, runScenario } from './scenarios';
+import { completed, options, runScenario } from './scenarios';
 
-const { pace, toggles, rates, efficiency, entry, country, investment, year, csv } = options('trace');
-const runs = [false, true].map((earlyRobots) => runScenario(pace, { ...toggles, earlyRobots }, rates, efficiency, entry));
+const { pace, toggles, rates, efficiency, entry, country, investment, year, csv, framework } = options('trace');
+const attempts = [false, true].map((earlyRobots) => completed(() => runScenario(pace, { ...toggles, earlyRobots }, rates, efficiency, entry, framework)));
+const runs = attempts.map((x) => x.result);
+const failure = attempts.find((x) => x.failure)?.failure;
+// Show the years that both paths finished.
 const data = runs[0]!.years.flatMap((y, t) =>
-  year === undefined || y === year ? runs.map((r) => traceYear(r, t, country, investment)) : []);
+  (year === undefined || y === year) && runs.every((r) => r.years[t] === y) ? runs.map((r) => traceYear(r, t, country, investment)) : []);
+if (failure && !data.length) throw failure;
 if (csv) {
   // All fields are numbers, internal enumerations, or validated ISO codes.
   console.log(Object.keys(data[0]!).join(','));
@@ -27,4 +31,8 @@ if (csv) {
 for (const run of runs) {
   if (run.issues.length) console.error(run.params.toggles.earlyRobots ? '99%-2031' : 'regular', run.issues.length, 'issues', run.issues.slice(0, 3));
   if (run.issues.some((i) => i.level === 'error')) process.exitCode = 1;
+}
+if (failure) {
+  console.error(`Stopped in ${failure.stopped.year}:`);
+  throw failure;
 }

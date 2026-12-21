@@ -396,6 +396,18 @@ export interface CountryYear {
   ubiPerPerson: number;
   /** The same if the programme were fully active this year. */
   ubiPotentialPerPerson: number;
+
+  /** 'pk' framework only. Most general output the country could make this year, and the share of it sold. */
+  capacity?: number;
+  utilisation?: number;
+  /** People attached to a job who had no work because there were no sales for it. */
+  jobless?: number;
+  /** Opening stocks: bank loans to firms, and deposits of households and owners. */
+  bankLoans?: number;
+  deposits?: number;
+  /** General output per kWh of all electricity used. */
+  outputPerKwh?: number;
+  pk?: import('./pk').PkAccount;
 }
 
 export interface WorldYear {
@@ -453,6 +465,9 @@ export interface WorldYear {
   energyPerDollar: number;
 
   solver: { status: 'converged' | 'not_converged'; iterations: number; residual: number };
+  /** 'pk' framework only. Share of world capacity sold, and private spending that found nothing to buy. */
+  utilisation?: number;
+  excessDemand?: number;
 }
 
 export interface ModelIssue {

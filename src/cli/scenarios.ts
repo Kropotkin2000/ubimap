@@ -8,6 +8,20 @@ import { buildInputs, makeParams, simulate, type GeoPoint, type Pace, type Toggl
 import { ratePlan, type RatePlan } from '../model/borrowing';
 import { FOOD_EFFICIENCY, foodTechnology } from '../model/food-plants';
 import { FIRST_YEAR, LAST_YEAR } from '../model/horizon';
+import type { Params } from '../model/params';
+import type { SimulationResult } from '../model';
+
+type PkChoice = Pick<Params, 'framework' | 'ownersSpending' | 'ubiPolicy'>;
+/** A run that stopped part-way still shows the years it finished. The error is thrown again by the caller. */
+export function completed(run: () => SimulationResult): { result: SimulationResult; failure?: Error & { stopped: { year: number } } } {
+  try {
+    return { result: run() };
+  } catch (error) {
+    const stopped = (error as { stopped?: { year: number; result: SimulationResult } }).stopped;
+    if (!stopped) throw error;
+    return { result: stopped.result, failure: error as Error & { stopped: { year: number } } };
+  }
+}
 
 export function options(command: 'run' | 'trace') {
   const { values } = parseArgs({
@@ -28,6 +42,9 @@ export function options(command: 'run' | 'trace') {
       rates: { type: 'string' },
       shock: { type: 'string' },
       csv: { type: 'boolean' },
+      pk: { type: 'boolean' },
+      'full-use': { type: 'boolean' },
+      owners: { type: 'string' },
     },
   });
   const unavailable = command === 'run' ? ['country', 'investment', 'csv'] : ['early-robots'];
@@ -57,12 +74,17 @@ export function options(command: 'run' | 'trace') {
   if ((values.rates || values.shock) && rates.mode === 'neutral') {
     throw new Error('Use --rates 1979, 2000, 2007 or 2022 and optionally --shock 2027–2100');
   }
-  return { entry, pace: values.pace as Pace, rates, toggles, efficiency, year, country, investment, csv: !!values.csv };
+  if ((values['full-use'] || values.owners !== undefined) && !values.pk) throw new Error('--full-use and --owners need --pk');
+  const owners = Number(values.owners ?? 0);
+  if (!(owners >= 0 && owners <= 1)) throw new RangeError('Choose --owners from 0 to 1');
+  const framework: PkChoice = { framework: values.pk ? 'pk' : 'original', ownersSpending: owners, ubiPolicy: values['full-use'] ? 'fullUse' : 'surplus' };
+  return { entry, pace: values.pace as Pace, rates, toggles, efficiency, year, country, investment, csv: !!values.csv, framework };
 }
 
-export function runScenario(pace: Pace, toggles: Toggles, rates: RatePlan = { mode: 'neutral' }, efficiency = FOOD_EFFICIENCY, entry?: ListingRule) {
+export function runScenario(pace: Pace, toggles: Toggles, rates: RatePlan = { mode: 'neutral' }, efficiency = FOOD_EFFICIENCY, entry?: ListingRule,
+  framework: PkChoice = { framework: 'original', ownersSpending: 0, ubiPolicy: 'surplus' }) {
   const dataset = JSON.parse(readFileSync(join(DATA_DIR, 'build/dataset.json'), 'utf8')) as Dataset & { geo: Record<string, GeoPoint> };
-  const params = makeParams(pace, toggles, { rates });
+  const params = makeParams(pace, toggles, { rates, ...framework });
   if (entry) params.equity = { ...params.equity, ...entry };
   const food = foodTechnology(efficiency);
   params.foodKwhPerDollar = food.kwh;

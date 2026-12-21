@@ -5,7 +5,9 @@ import { WindFleet, fundedWind, windSurplus } from './wind';
 import { seasonalSupply } from './seasonal';
 import { InfeasibleTrial, MarketSolver } from './equilibrium';
 import { noPower } from './power-dates';
-import { leaseConnections, productionServed, physicalLoad, robotPerformance, supportedShare } from './plant-load';
+import { leaseConnections, productionServed, physicalLoad, robotPerformance, supportedShare, type IndustryLoad } from './plant-load';
+import { fixedLoad, kindCapacity, kindWork, type PkAccount } from './pk';
+import { ownCurrency } from '../data/currency';
 import { inheritedGrid, noProjects } from './inherited';
 import { borrowingPath } from './borrowing';
 import { assumptionsFor, closeMarket, marketWeights, reprice } from './equities';
@@ -141,6 +143,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
   const at = <T>(xs: T[], i: number) => xs[i] as T;
   const annualWear = each((c) => c.fixedAssets?.wear ?? P.depreciation.structures);
   const ubiRule: UbiRule = { triggerDisplacement: P.ubiTriggerDisplacement, phaseInYears: P.ubiPhaseInYears };
+  const pk = P.framework === 'pk';
 
   // ── Things that never change ────────────────────────────────────────────
   const demographics = each((c) => populationPath(c, years, P));
@@ -346,8 +349,35 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
   const dollar = inputs.findIndex((c) => c.iso3 === 'USA');
   const histories = each((c) => countries[c.iso3]!);
 
+  // ── 'pk' framework: fixed task needs, 2026 shares and two money stocks ──
+  const need0 = {
+    office: thinkers0.map((x, i) => x / at(grossOutput0, i)), physical: makers0.map((x, i) => x / at(grossOutput0, i)),
+  };
+  const payoutRatio = baseValuations.map((v) => Math.min(1, v.pe * v.yield));
+  /** World use of capacity. Above one, capacity is full and spending is rationed. */
+  let pressure = 1;
+  const wageShare = { office: each(() => 0), physical: each(() => 0) };
+  /** Share of take-home pay spent, owners' 2026 spending per resident in 2026 purchasing power, and their 2026 paid-out income. */
+  const wageSpending = each(() => 1);
+  const ownersBase = each(() => 0);
+  const owners0 = each(() => 0);
+  /** States that issue their own money always pay their obligations. */
+  const issuer = each((c) => pk && ownCurrency(c.iso3));
+  const fullUse = pk && P.ubiPolicy === 'fullUse';
+  /** Share of people with a job who had work last year. */
+  const hiredShare = each(() => 1);
+  const bankLoans = each(() => 0);
+  const deposits = each(() => 0);
+  /** Demand for each country's general output in the years firms remember, oldest first.
+   * They remember as long as job seekers do. Before 2026 it follows the opening trend. */
+  const memory = Math.round(P.offerYears);
+  const demandPast = each((c, i) => Array.from({ length: memory + 1 }, (_, k) => at(grossOutput0, i) / (1 + c.growth) ** (memory + 1 - k)));
+  /** Last year's pay for one task, and what an office task would pay with no machine to compare. */
+  let lastPay: { office: number[]; physical: number[]; officeAlone: number[] } | undefined;
+
   for (const year of years) {
     const dt = year - P.startYear;
+    try {
     const borrowing = creditPath[dt]!;
     const extraCost = borrowing.treasury + borrowing.spread;
     const requiredReturn = P.requiredReturn + extraCost;
@@ -371,6 +401,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const standardRobot = wrightCost(P.robotCost, P.robotCostRefUnits, cumulativeRobots, P.robotLearning, P.robotCostFloor);
     const robotCost = standardRobot + P.robotMetal * assemblyCharge;
     const chipCostAtOne = computeCost + 1e6 * P.computeMetalPerKw * assemblyCharge;
+    const premiumsAt = (prices: number[]) => byAsset(prices.map((x, k) => (x - 1) * metalUnit * (k < scalableKinds.length ? design.intensity : 1)));
     const panelCost = wrightCost(P.solar.costPerWatt, P.solar.cumulativeGw, cumulativeSolarGw, P.solar.learning, P.solar.floor);
     const storageCost = Math.max(P.storage.floor, P.storage.costPerKwh * Math.pow(1 - P.storage.decline, dt));
     const fusionOn = each((c) => P.toggles.fusion && year >= P.fusion.year + P.physicalLagMax * (1 - c.readiness));
@@ -399,7 +430,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const mineTime = leadTime('mines', P.construction.timeScale / at(constructionSpeed, i), P);
       const miningCapital = priorMarkup * (1 + at(importCost, i)) / 2 * P.processing.mineCapital;
       const newGeneration = previous?.energy.newSupplyCapitalPerKwh ?? 0;
-      const cash = fundingEstimate(at(foreignBids, i), previous?.gni ?? c.gdp, previous?.windfall.rate ?? c.savingsRate, previous);
+      const cash = pk ? Infinity :
+        fundingEstimate(at(foreignBids, i), previous?.gni ?? c.gdp, previous?.windfall.rate ?? c.savingsRate, previous);
       const recent = histories[i]!.slice(-Math.ceil(P.construction.years.mines));
       const proposed = recent.reduce((s, r) => s + r.materials.mineRequests, 0);
       const started = recent.reduce((s, r) => s + r.projects.paid.mines, 0);
@@ -459,8 +491,11 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const computeEnergy = each((c, i) => at(compute, i) * P.computeTwhPerGw
       - c.computeGw * (1 - P.depreciation.compute) ** dt * (P.computeTwhPerGw - at(computeLoad, i)));
     const robotBuildEnergy = factoryDeliveries.map((x) => x.robots);
+    // 'pk': those with no work stay home. This year's hiring is not known
+    // before power is dispatched, so last year's share is used.
+    const atWork = each((_, i) => at(employed, i) * at(hiredShare, i));
     const homeEnergy = each((c, i) => householdEnergy(at(homeEnergy0, i), at(pop, i) / c.pop,
-      at(employed, i) / at(startingEmployment, i), at(hoursShare, i), at(realPc, i) / at(baseRealPc, i), efficiency, at(climate, i).coolingLoad, P));
+      at(atWork, i) / at(startingEmployment, i), at(hoursShare, i), at(realPc, i) / at(baseRealPc, i), efficiency, at(climate, i).coolingLoad, P));
     const physicalMix = (i: number, u: number): TaskMix => combineTasks(robotWork * at(robots, i) * u, at(makers, i), at(physicalTasks, i));
     const districts = each((c, i) => {
       const currentFarms = Math.max(0, at(solar, i) - at(localLeases, i).opening().roofs) + at(hosted, i);
@@ -468,6 +503,22 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       return district(c, at(structures, i), at(renewals, i), farmArea(c, currentFarms), terminalArea(connected, P), P, at(fusion, i));
     });
     const nameplateScale = each((c, i) => at(grossOutput0, i) * at(productivity, i) * Math.pow(at(districts, i).productive / c.capitalStock, a));
+    // 'pk': each unit of output needs a fixed number of tasks of each kind
+    // and a fixed amount of building. Productivity lowers all three alike.
+    // Heat changes what an hour of work and a building yield, so it moves
+    // all three with productivity. It cannot ask for more people than there are.
+    const yieldNow = each((_, i) => at(productivity, i) * lerp(at(climate, i).humanProductivity, 1, at(physicalBefore, i)));
+    const needOffice = each((_, i) => at(need0.office, i) / at(yieldNow, i));
+    const needPhysical = each((_, i) => at(need0.physical, i) / at(yieldNow, i));
+    const buildings = each((c, i) => at(grossOutput0, i) * at(yieldNow, i) * at(districts, i).productive / c.capitalStock);
+    const plantLoad = (site: IndustryLoad, i: number, tasks: number, work: number, roofed: number, classical: number) => pk
+      ? fixedLoad(site, at(makers, i), at(needPhysical, i), tasks, work, roofed, at(grossOutput0, i), P)
+      : physicalLoad(site, classical, at(makers, i), at(makers0, i), tasks, work, P);
+    const mineralNeed = (i: number, q: number) => {
+      const populationScale = at(pop, i) / inputs[i]!.pop;
+      const realGrowth = q / at(grossOutput0, i) / populationScale;
+      return ordinaryScale * mineralPerOutput * at(grossOutput0, i) * populationScale * Math.pow(realGrowth, P.materialOutputElasticity);
+    };
     const unmodified = each((_, i) => ({
       inherited: at(productionEnergy0, i),
       standard: standardIntensity * at(grossOutput0, i),
@@ -478,15 +529,15 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     // paid order only changes this schedule after commissioning.
     const retrofit = each((_, i) => {
       const site = at(unmodified, i);
-      const full = physicalLoad(site, at(nameplateScale, i) / at(grossOutput0, i),
-        at(makers, i), at(makers0, i), at(physicalTasks, i), robotWork, P)(at(robots, i));
+      const full = plantLoad(site, i, at(physicalTasks, i), robotWork, at(buildings, i),
+        at(nameplateScale, i) / at(grossOutput0, i))(at(robots, i));
       const curve = retrofitCurve(full.production, P);
       const intensity = curve.intensity(at(retrofits, i));
       return { curve, intensity, price: expectedElectricity(at(histories, i), P) };
     });
     const industryLoad = unmodified.map((site, i) => ({ ...site, efficiency: efficiency * at(retrofit, i).intensity }));
-    const physicalLoads = each((_, i) => physicalLoad(at(industryLoad, i), at(nameplateScale, i) /
-      at(grossOutput0, i), at(makers, i), at(makers0, i), at(physicalTasks, i), robotWork, P));
+    const physicalLoads = each((_, i) => plantLoad(at(industryLoad, i), i, at(physicalTasks, i), robotWork,
+      at(buildings, i), at(nameplateScale, i) / at(grossOutput0, i)));
     const windFleet = turbines.map((fleet) => fleet.opening());
     const variableCapacity = each((_, i) => at(solar, i) + at(wind, i) + at(transmitted, i));
     const storageCoverage = each((_, i) => {
@@ -497,10 +548,39 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     // Quote the value of a full shift using known capacity and tasks.
     // These are bids. The rental market is settled below on powered hours.
     const allHands = each((_, i) => physicalMix(i, 1).effective / at(makers0, i));
-    const fullCompute = clearCompute(each((_, i) => demandCurve(
+    // 'pk': a machine's yearly cost for one task: capital charge, wear and
+    // electricity. An AI worker sells at that cost plus the model owner's
+    // share, and for no more than the person it replaces would be paid.
+    const earlyPremium = premiumsAt(equipmentEstimates);
+    const robotTaskCost = each((_, i) => ((priorMarkup * (standardRobot * at(importCost, i) + P.robotMetal * assemblyCharge) +
+      earlyPremium.robots * P.robotMetal) * (at(hurdle, i) + P.depreciation.robots) + P.robotKwhPerYear * at(retrofit, i).price) / robotWork);
+    const chipQuote = priorMarkup * chipCostAtOne + earlyPremium.compute * 1e6 * P.computeMetalPerKw;
+    const aiUnitCost = each((_, i) => kwPerAiWorker / 1e6 * (chipQuote * (at(hurdle, i) + P.depreciation.compute) +
+      P.computeTwhPerGw * 1e9 * at(retrofit, i).price));
+    const installedCompute = total(computeEnergy);
+    const aiCostPrice = installedCompute > 0
+      ? total(each((_, i) => at(computeEnergy, i) * at(aiUnitCost, i))) / installedCompute / (1 - ipShare) : 0;
+    const officeMarket = each((_, i) => at(thinkers, i) * at(thinkingTasks, i));
+    const aiCeiling = lastPay && total(officeMarket) > 0
+      ? total(each((_, i) => at(officeMarket, i) * lastPay!.officeAlone[i]! / at(importCost, i))) / total(officeMarket) : Infinity;
+    const pkAiPrice = Math.min(aiCostPrice, aiCeiling);
+    // Capacity: machines and people fill each kind of task in fixed
+    // proportions. The world's AI goes where office tasks can use it.
+    const capacityAt = (running: (i: number) => number, supply: number) => {
+      const robotTasks = each((_, i) => robotWork * at(robots, i) * running(i));
+      const hands = each((_, i) => kindCapacity(at(robotTasks, i), at(makers, i), at(needPhysical, i), at(physicalTasks, i)));
+      const wanted = each((_, i) => at(thinkingTasks, i) * at(needOffice, i) * Math.min(at(hands, i), at(buildings, i)));
+      const ai = allocateWithCaps(supply, wanted, wanted);
+      const ceiling = each((_, i) => Math.min(
+        kindCapacity(at(ai, i), at(thinkers, i), at(needOffice, i), at(thinkingTasks, i)), at(hands, i), at(buildings, i)));
+      return { robotTasks, ai, ceiling };
+    };
+    const fullSupply = total(computeEnergy) * 1e6 / P.computeTwhPerGw / kwPerAiWorker;
+    const fullShift = pk ? capacityAt(() => 1, fullSupply) : undefined;
+    const fullCompute = fullShift ? { price: pkAiPrice, workers: fullShift.ai } : clearCompute(each((_, i) => demandCurve(
       at(thinkers, i), at(thinkers0, i), at(allHands, i), at(nameplateScale, i),
       at(payrollWeight, i), P.taskSubstitution, a, at(thinkingTasks, i), at(importCost, i),
-    )), total(computeEnergy) * 1e6 / P.computeTwhPerGw / kwPerAiWorker);
+    )), fullSupply);
     const computeValue = fullCompute.price * (1 - ipShare) * 1e6 / P.computeTwhPerGw / kwPerAiWorker;
     const offerVolume = each((_, i) => ({
       primary: at(conventional, i).production * at(legacyRel, i),
@@ -510,7 +590,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const loadAtFull = each((c, i) => {
       const minds = combineTasks(at(fullCompute.workers, i), at(thinkers, i), at(thinkingTasks, i));
       const bundle = combineWork(minds.effective / at(thinkers0, i), at(allHands, i), at(payrollWeight, i), P.taskSubstitution);
-      const receipts = at(nameplateScale, i) * bundle.total ** (1 - a);
+      const receipts = fullShift ? at(fullShift.ceiling, i) : at(nameplateScale, i) * bundle.total ** (1 - a);
       const aiBill = fullCompute.price * at(fullCompute.workers, i) * at(importCost, i);
       const mine = at(conventional, i);
       const unit = metalUnit * prevPrices.mineral;
@@ -567,7 +647,23 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       Math.min(1, at(energyUse, i).total / at(cleanCapacity, i)) : 0);
 
     // ── 2. AI: the world's compute goes to whoever values it most ─────────
-    const physical = each((_, i) => physicalMix(i, at(utilisation, i)));
+    const computeRunning = each((_, i) => at(computeEnergy, i) / P.computeTwhPerGw * at(energyUse, i).powered.compute);
+    const activeCompute = total(computeRunning);
+    const aiSupply = (activeCompute * 1e6) / kwPerAiWorker;
+    // 'pk': capacity is a ceiling. What is made is what is sold: one world
+    // rate of use, found with the markets below. Bids and leases set before
+    // then use last year's rate of use on this year's capacity.
+    const plant = pk ? capacityAt((i) => at(utilisation, i), aiSupply) : undefined;
+    const capacity = each((_, i) => plant ? at(plant.ceiling, i) * at(energyUse, i).industry : 0);
+    const workAt = (use: number) => each((_, i) => {
+      const q = use * at(capacity, i);
+      const office = kindWork(at(plant!.ai, i), at(thinkers, i), at(needOffice, i), at(thinkingTasks, i), q);
+      const hands = kindWork(at(plant!.robotTasks, i), at(makers, i), at(needPhysical, i), at(physicalTasks, i), q);
+      return { q, office, hands, aiBill: pkAiPrice * at(importCost, i) * office.byMachine };
+    });
+    const expectedUse = dt && !fullUse ? Math.min(1, pressure) : 1;
+    const expectedWork = plant ? workAt(expectedUse) : undefined;
+    const physical = each((_, i) => expectedWork ? at(expectedWork, i).hands.mix : physicalMix(i, at(utilisation, i)));
     const physicalWork = each((_, i) => at(physical, i).effective / at(makers0, i));
     const produce = (i: number, aiWorkers: number, tasks: number) => {
       const c = inputs[i] as CountryInput;
@@ -579,17 +675,19 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       at(thinkers, i), at(thinkers0, i), at(physicalWork, i), at(scale, i),
       at(payrollWeight, i), P.taskSubstitution, a, at(tasks, i), at(importCost, i),
     ));
-    const nextCurves = curves(thinkingTasksNext);
-    const computeRunning = each((_, i) => at(computeEnergy, i) / P.computeTwhPerGw * at(energyUse, i).powered.compute);
-    const activeCompute = total(computeRunning);
-    const aiSupply = (activeCompute * 1e6) / kwPerAiWorker;
-    const { price: aiPrice, workers: aiWorkers } = clearCompute(curves(thinkingTasks), aiSupply);
+    const nextCurves = pk ? [] : curves(thinkingTasksNext);
+    const { price: aiPrice, workers: aiWorkers } = expectedWork
+      ? { price: pkAiPrice, workers: expectedWork.map((w) => w.office.byMachine) }
+      : clearCompute(curves(thinkingTasks), aiSupply);
     const aiRevenue = aiPrice * total(aiWorkers);
     const hostShare = each((_, i) => (activeCompute > 0 ? at(computeRunning, i) / activeCompute : 0));
     const aiIncome = each((c, i) => aiRevenue * ((1 - ipShare) * at(hostShare, i) + ipShare * c.aiModelShare));
 
     // ── 3. Production ─────────────────────────────────────────────────────
-    const made = each((_, i) => produce(i, at(aiWorkers, i), at(thinkingTasks, i)));
+    const made = each((_, i): ReturnType<typeof produce> => expectedWork ? {
+      thinking: at(expectedWork, i).office.mix, output: at(expectedWork, i).q,
+      work: { total: at(expectedWork, i).q / (at(grossOutput0, i) * at(productivity, i)), thinkingShare: at(payrollWeight, i) },
+    } : produce(i, at(aiWorkers, i), at(thinkingTasks, i)));
     const output = each((_, i) => at(made, i).output);
     const aiCost = each((_, i) => aiPrice * at(importCost, i) * at(aiWorkers, i));
     // Value a firm block against domestic production after paying for
@@ -607,15 +705,75 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       return siteAccount(current, { roofs: 0, solar: 0, wind: 0, offshore: 0 }, line.hosted, line.imported, line.remote, at(valuePerTwh, i));
     });
     const retained = each((_, i) => 1 - at(currentLeases, i).paid / (at(output, i) - at(aiCost, i)));
+    const gridServices = each((_, i) => at(royalties, i) - at(lineRents, i).hosted + at(lineRents, i).imported);
+    // 'pk' pay. A full-time person is paid a fixed share of the most the
+    // work is worth: what the output it makes sells for after site leases,
+    // and no more than a machine would cost for the same tasks. Slack
+    // moves money wages and prices together, so it does not move this.
+    const tasksPerOffice = each((_, i) => at(units.office, i).perPerson * at(jobs, i).officeFit);
+    const tasksPerHand = each((_, i) => at(units.physical, i).perPerson * at(jobs, i).physicalFit);
+    const worth = (i: number, q: number) => {
+      const net = 1 - at(currentLeases, i).paid / q;
+      return { net, office: at(tasksPerOffice, i) * net / at(needOffice, i), physical: at(tasksPerHand, i) * net / at(needPhysical, i) };
+    };
+    // A task a machine can do is worth no more than the machine costs. A
+    // task no machine can do keeps its value. The top for a kind is the
+    // average over the tasks its people do.
+    type Work = ReturnType<typeof workAt>[number];
+    const topAt = (i: number, w: Work, value: ReturnType<typeof worth>) => {
+      const contested = (k: Work['office'], tasks: number) => k.byPeople > 0 ? (tasks * k.tasks - k.byMachine) / k.byPeople : 0;
+      const ai = installedCompute > 0 ? Math.min(value.office, at(tasksPerOffice, i) * pkAiPrice * at(importCost, i)) : value.office;
+      const robot = Math.min(value.physical, at(tasksPerHand, i) * at(robotTaskCost, i));
+      return {
+        office: value.office + contested(w.office, at(thinkingTasks, i)) * (ai - value.office),
+        physical: value.physical + contested(w.hands, at(physicalTasks, i)) * (robot - value.physical),
+      };
+    };
+    if (plant && !dt) {
+      // Fix each kind's share once, so 2026 pay is the opening pay.
+      workAt(1).forEach((w, i) => {
+        const value = worth(i, w.q), top = topAt(i, w, value);
+        const labour = (1 - a) * w.q * value.net;
+        wageShare.office[i] = labour * at(payrollWeight, i) / at(officePeople, i) / top.office;
+        wageShare.physical[i] = labour * (1 - at(payrollWeight, i)) / at(physicalPeople, i) / top.physical;
+      });
+    }
+    const payAt = (work: ReturnType<typeof workAt>) => {
+      const revenue = pkAiPrice * total(work.map((w) => w.office.byMachine));
+      return each((c, i) => {
+        const w = at(work, i), value = worth(i, w.q), schedule = at(jobs, i);
+        const top = topAt(i, w, value);
+        const payOffice = at(wageShare.office, i) * top.office;
+        const payHands = at(wageShare.physical, i) * top.physical;
+        const officeAlone = at(wageShare.office, i) * value.office;
+        const officeYears = w.office.employed * at(officePeople, i), handYears = w.hands.employed * at(physicalPeople, i);
+        const hired = { office: officeYears / schedule.officeSchedule, physical: handYears / schedule.physicalSchedule };
+        const wages = payOffice * officeYears + payHands * handYears;
+        const gross = employeeEarnings(c, hired.office / (hired.office + hired.physical), payOffice * schedule.officeSchedule,
+          payHands * schedule.physicalSchedule, countries[c.iso3]![0]?.payPhysical ?? payHands, 1);
+        const tax = payroll(c, at(payBasis, i), gross, hired.office, hired.physical, payOffice * officeYears, payHands * handYears);
+        const proceeds = w.q - wages - w.aiBill - at(currentLeases, i).paid + Math.min(0, at(gridServices, i));
+        return {
+          top, payOffice, payHands, officeAlone, hired, wages, gross, tax, proceeds,
+          bid: materialBid(mineralNeed(i, w.q), proceeds - at(fuelRun.purchases, i)),
+          aiIncome: revenue * ((1 - ipShare) * at(hostShare, i) + ipShare * c.aiModelShare),
+        };
+      });
+    };
+    const expectedPay = expectedWork ? payAt(expectedWork) : undefined;
     const thinkingPay = each((_, i) => (1 - a) * at(output, i) * (made[i] as (typeof made)[number]).work.thinkingShare);
     const physicalPay = each((_, i) => ((1 - a) * at(output, i) - at(thinkingPay, i)) * at(retained, i));
-    const robotPay = each((_, i) => at(physicalPay, i) * at(physical, i).machineShare);
-    const payThinking = each((_, i) => Math.max(0, at(thinkingPay, i) - at(aiCost, i)) * at(retained, i) / at(officePeople, i));
-    const payPhysical = each((_, i) => (at(physicalPay, i) - at(robotPay, i)) / at(physicalPeople, i));
-    const wages = each((_, i) => at(payThinking, i) * at(officePeople, i) + at(payPhysical, i) * at(physicalPeople, i));
-    const employeeGross = each((c, i) => employeeEarnings(c, at(thinkerShare, i), at(payThinking, i) * at(jobs, i).officeSchedule,
-      at(payPhysical, i) * at(jobs, i).physicalSchedule, countries[c.iso3]![0]?.payPhysical ?? at(payPhysical, i), 1));
-    const directTax = each((c, i) => payroll(c, at(payBasis, i), at(employeeGross, i),
+    const robotPay = each((_, i) => pk ? 0 : at(physicalPay, i) * at(physical, i).machineShare);
+    const payThinking = each((_, i) => expectedPay ? at(expectedPay, i).payOffice :
+      Math.max(0, at(thinkingPay, i) - at(aiCost, i)) * at(retained, i) / at(officePeople, i));
+    const payPhysical = each((_, i) => expectedPay ? at(expectedPay, i).payHands :
+      (at(physicalPay, i) - at(robotPay, i)) / at(physicalPeople, i));
+    const wages = each((_, i) => expectedPay ? at(expectedPay, i).wages :
+      at(payThinking, i) * at(officePeople, i) + at(payPhysical, i) * at(physicalPeople, i));
+    const employeeGross = each((c, i) => expectedPay ? at(expectedPay, i).gross :
+      employeeEarnings(c, at(thinkerShare, i), at(payThinking, i) * at(jobs, i).officeSchedule,
+        at(payPhysical, i) * at(jobs, i).physicalSchedule, countries[c.iso3]![0]?.payPhysical ?? at(payPhysical, i), 1));
+    const directTax = each((c, i) => expectedPay ? at(expectedPay, i).tax : payroll(c, at(payBasis, i), at(employeeGross, i),
       at(thinkerShare, i) * at(employed, i), (1 - at(thinkerShare, i)) * at(employed, i),
       at(payThinking, i) * at(officePeople, i), at(payPhysical, i) * at(physicalPeople, i)));
     const displacement = each(
@@ -661,14 +819,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     );
     // Consumption shifts towards less material-intensive services as real
     // output per person increases. Do not apply that discount to hardware.
-    const ordinaryMineralNeed = each((c, i) => {
-      const populationScale = at(pop, i) / c.pop;
-      const realGrowth = at(output, i) / at(grossOutput0, i) / populationScale;
-      return ordinaryScale * mineralPerOutput * at(grossOutput0, i) * populationScale * Math.pow(realGrowth, P.materialOutputElasticity);
-    });
+    const ordinaryMineralNeed = each((_, i) => mineralNeed(i, at(output, i)));
 
-    const gridServices = each((_, i) => at(royalties, i) - at(lineRents, i).hosted + at(lineRents, i).imported);
-    const capitalProceeds = each((_, i) => a * at(output, i) * at(retained, i) + Math.min(0, at(gridServices, i)));
+    const capitalProceeds = each((_, i) => expectedPay ? at(expectedPay, i).proceeds :
+      a * at(output, i) * at(retained, i) + Math.min(0, at(gridServices, i)));
     const materialBids = each((_, i) => materialBid(at(ordinaryMineralNeed, i), at(capitalProceeds, i) - at(fuelCosts, i)));
     const retirements = books.map((b, i) => retirement(b, P, at(annualWear, i)));
     const depreciationAllowance = retirements.map((b) => b.machines);
@@ -676,10 +830,22 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     // ── 4. Bid for projects ───────────────────────────────────────────────
     // Size plant against current productive work. An existing paid order
     // counts in the pipeline, but does not work before it is commissioned.
-    const crew = each((c, i) => at(made, i).work.total / (at(humanWork, i) / at(startingEmployment, i)));
+    const crew = each((c, i) => (pk ? at(capacity, i) / (at(grossOutput0, i) * at(productivity, i)) : at(made, i).work.total) /
+      (at(humanWork, i) / at(startingEmployment, i)));
     const factors = crew.map((x) => timeFactor(x, P));
     const trendFactor = remainingTrend(dt, P.trendHalfLife);
+    // 'pk': firms expect last year's demand to grow as it has on average
+    // over the years they remember.
+    const salesGrowth = each((_, i) => {
+      const past = at(demandPast, i);
+      return past.slice(1).reduce((s, x, k) => s + x / at(past, k) - 1, 0) / memory;
+    });
+    const expectedSales = each((_, i) => at(demandPast, i).at(-1)! * (1 + at(salesGrowth, i)));
     const structuresPlan = each((c, i) => {
+      // Buildings for those sales, ordered as his builders already order.
+      if (pk) return buildingPlan(at(structures, i), at(pending, i).structures,
+        at(structures, i) * at(expectedSales, i) / at(buildings, i), at(salesGrowth, i),
+        leadTime('structures', at(factors, i), P), P, at(annualWear, i));
       // The starting capital pipeline reflects observed historical growth.
       // Later builders can observe the change in labor supply to date.
       const working = at(demographics, i);
@@ -694,8 +860,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       return buildingPlan(at(structures, i), at(pending, i).structures,
         c.capitalStock * at(output, i) / at(grossOutput0, i) * demand, trend, time, P, at(annualWear, i));
     });
-    const workshop = each((c, i) => c.manufacturing * Math.pow(at(physicalWork, i), 1 - a) *
-      at(scale, i) / at(grossOutput0, i));
+    const workshop = each((c, i) => pk ? c.manufacturing * at(capacity, i) / at(grossOutput0, i) :
+      c.manufacturing * Math.pow(at(physicalWork, i), 1 - a) * at(scale, i) / at(grossOutput0, i));
 
     // Guarantee the embodied energy of accepted orders even if every other
     // new project is delayed. Use surviving capacity after retirement,
@@ -756,7 +922,6 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const chemicalQuote = prefersSodium ? pack.alternate : previousLithium * P.lithium.tonnesPerGwh / 1e6;
     const localCost = importCost.map((x) => 0.5 + 0.5 * x);
     const savedFuel = replacementDemand(fuelSystem, fuelRun, dt, P);
-    const premiumsAt = (prices: number[]) => byAsset(prices.map((x, k) => (x - 1) * metalUnit * (k < scalableKinds.length ? design.intensity : 1)));
     const mineralPremium = premiumsAt(equipmentEstimates);
     if (prefersSodium) mineralPremium.storage = (expectedCells.sodium - 1) * metalUnit * design.intensity;
     const menuPremium = byAsset(materialKinds.map((k, j) => mineralPremium[k] + (j < scalableKinds.length ? priorMarkup * assemblyCharge : 0)));
@@ -780,6 +945,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       return lerp(rate, Math.max(P.machineSavingsRate, rate), at(machineShare, i));
     });
     const credit = each((c, i) => {
+      // 'pk': finance never limits an order. Retained profit, then bank loans.
+      if (pk) return Infinity;
       const previous = histories[i]!.at(-1);
       // A mineral exporter can invest the proceeds from last year's
       // sales. General output alone misses much of its taxable income.
@@ -807,7 +974,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const availableGrid = grid.map((g, i) => wearFactor * at(existingClean, i) + at(inherited, i).clean + g.solar + g.wind + g.transmitted + g.fusion + g.geothermal + at(upstream.planned, i));
     const pricePerGw = priorMarkup * chipCostAtOne + mineralPremium.compute * 1e6 * P.computeMetalPerKw;
     const installedAi = total(survivingCompute) * 1e6 / kwNext;
-    const valueNextAi = installedAi > 0 ? clearCompute(nextCurves, installedAi).price :
+    const valueNextAi = pk ? pkAiPrice : installedAi > 0 ? clearCompute(nextCurves, installedAi).price :
       Math.max(...nextCurves.map((x) => x.maxPrice));
 
     // A customer can leave the connection unbuilt. Value the average kWh
@@ -840,7 +1007,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         const work = robotPerformance(year + delay + meanAge, P);
         const capital = at(committed, i).productive;
         const scale = at(productivity, i) * Math.pow(capital / c.capitalStock, a);
-        const load = physicalLoad(at(industryLoad, i), scale, at(makers, i), at(makers0, i), tasks, work, P);
+        const load = plantLoad(at(industryLoad, i), i, tasks, work,
+          at(grossOutput0, i) * (pk ? at(yieldNow, i) : at(productivity, i)) * capital / c.capitalStock, scale);
         const stock = at(survivingRobots, i);
         const baseline = load(stock);
         return { work, now: baseline.total, perRobot: baseline.marginal,
@@ -860,6 +1028,16 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         const work = at(throughput, i).work;
         const net = 1 - at(machineRate, i);
         if (tasks <= 0 || net <= 0) return { order: 0, first: 0, cost: at(robotCapital, i) };
+        if (pk) {
+          // Robots for the automatable tasks at expected sales: all of them
+          // once a robot costs less than last year's pay for the task,
+          // otherwise only the tasks there are no people for.
+          const needed = at(needPhysical, i) * at(expectedSales, i);
+          const cheaper = lastPay !== undefined && at(robotTaskCost, i) < lastPay.physical[i]!;
+          const wanted = cheaper ? tasks * needed : Math.min(tasks * needed, Math.max(0, needed - at(makers, i)));
+          return { order: Math.max(0, wanted / work - at(survivingRobots, i)), first: (lastPay?.physical[i] ?? 0) * work,
+            cost: at(robotCapital, i) + at(throughput, i).perRobot * 1e9 * at(firmPrice, i) };
+        }
         const curve = demandCurve(at(makers, i), at(makers0, i), at(made, i).thinking.effective / at(thinkers0, i),
           at(scale, i) * at(retained, i), 1 - at(payrollWeight, i), P.taskSubstitution, a, tasks, 1);
         const annualCost = at(robotCapital, i)
@@ -880,7 +1058,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         const use = at(energyUse, i);
         const variable = use.demand.production + use.demand.compute + use.demand.robots;
         const unused = Math.max(0, at(installed, i) - use.total);
-        const cost = at(output, i) * (1 - a) / (Math.max(1e-9, variable) * 1e9);
+        // 'pk': with fixed proportions the work a kWh carries is all the output it lets through.
+        const cost = at(output, i) * (pk ? 1 : 1 - a) / (Math.max(1e-9, variable) * 1e9);
         const contested = use.unserved / Math.max(1e-9, use.unserved + unused + variable);
         return at(firmPrice, i) + cost * contested;
       });
@@ -896,7 +1075,12 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const computePowerPrice = total(each((_, i) => at(computeMix, i) * at(contestedPrice, i)));
       const computeYearly = pricePerGw * total(each((_, i) => at(computeMix, i) * at(computeCharge, i))) + P.computeTwhPerGw * 1e9 * computePowerPrice;
       const breakEven = computeYearly * kwNext / 1e6 / (1 - ipShare) * (P.toggles.aiPremium ? 1 + P.aiPricePremium : 1);
-      const computeTarget = total(nextCurves.map((c) => c.demand(breakEven).workers)) * kwNext / 1e6;
+      const computeTarget = (pk ? total(each((_, i) => {
+        const needed = at(needOffice, i) * at(expectedSales, i);
+        const cheaper = lastPay !== undefined && breakEven * at(importCost, i) < lastPay.office[i]!;
+        return cheaper ? at(thinkingTasksNext, i) * needed :
+          Math.min(at(thinkingTasksNext, i) * needed, Math.max(0, needed - at(thinkers, i)));
+      })) : total(nextCurves.map((c) => c.demand(breakEven).workers))) * kwNext / 1e6;
       const computeGrowth = Math.max(0, computeTarget - total(survivingCompute));
       const computeWant = computeMix.map((f) => f * computeGrowth);
 
@@ -914,7 +1098,9 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         return {
           equipment: price * (P.processing.wear + rate) * capitalDelay(lead('food', i), rate),
           power: at(contestedPrice, i) * P.foodKwhPerDollar,
-          affordable: at(credit, i) / (price + at(energyQuote, i).purchase * P.foodKwhPerDollar * P.energyMargin),
+          // 'pk': no plant can sell more than all that households spend.
+          affordable: pk ? total(foodBudgets) :
+            at(credit, i) / (price + at(energyQuote, i).purchase * P.foodKwhPerDollar * P.energyMargin),
         };
       }), P.toggles.energyToCalories);
       const requested = each((c, i) => {
@@ -1040,7 +1226,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     });
     const sites = each((_, i) => ({
       output: at(workshop, i), availableTwh: at(powerRoom, i), unusedTwh: at(sparePower, i),
-      opportunityCost: at(output, i) * (1 - a),
+      opportunityCost: at(output, i) * (pk ? 1 : 1 - a),
     }));
 
     // Indicative and binding quotes use identical prices and capacity
@@ -1127,7 +1313,8 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         const hours = at(utilisation, i), powered = at(energyUse, i).powered;
         const net = 1 - at(machineRate, i);
         const fleet = at(physical, i), load = at(throughput, i);
-        const value = at(physicalPay, i) * fleet.marginal / fleet.effective * load.work * net;
+        const value = pk ? (lastPay?.physical[i] ?? 0) * load.work * net :
+          at(physicalPay, i) * fleet.marginal / fleet.effective * load.work * net;
         const revenue = aiPrice * (1 - ipShare) * 1e6 / kwNext * net;
         const chipCost = pricePerGw * ((P.depreciation.compute + at(hurdle, i)) *
           capitalDelay(leadTime('compute', at(factors, i), P), at(hurdle, i)) - P.depreciation.compute * at(machineRate, i));
@@ -1226,7 +1413,21 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const fund = commitments.map((x, i) => x.fraction * credit[i]!);
       return { cells, fabrication, commitments, fund, buyerCost, spotPack };
     };
-    const evaluate = (price: typeof prevPrices, placedNow: number[], credit: number[]) => {
+    const evaluate = (price: typeof prevPrices, placedNow: number[], credit: number[], level: number) => {
+      // 'pk': below one, level is the share of capacity sold. Above one,
+      // capacity is full and private spending is cut back in proportion.
+      // In 2026 output is the opening output, and level instead scales the
+      // opening private spending that owners' propensities are fitted to.
+      // Under 'fullUse' capacity is always sold: below one, level is instead
+      // the UBI that own-currency states add, shared by capacity.
+      const sold = plant ? workAt(dt && !fullUse ? Math.min(1, level) : 1) : undefined;
+      const extraUbi = each((_, i) => fullUse && dt && level < 1 && at(issuer, i) ? (1 / level - 1) * at(capacity, i) : 0);
+      const paidNow = sold ? payAt(sold) : undefined;
+      const ration = dt ? Math.min(1, 1 / level) : 1;
+      const metalBids = paidNow ? paidNow.map((x) => x.bid) : materialBids;
+      const aiEarned = paidNow ? paidNow.map((x) => x.aiIncome) : aiIncome;
+      const allowance = pk ? retirements.map((x) => x.wear.compute) : depreciationAllowance;
+      const accounts: { ownersBase: number; ownersIncome: number; desired: number; privateSpending: number; unspent: number; retained: number }[] = [];
       const pf = price.food;
       const pm = price.mineral;
       const px = price.experience;
@@ -1244,7 +1445,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         if (!(ordinaryScale > 0)) throw new RangeError('2026 hardware would exhaust all measured metal production');
       }
       const ordinaryMineral = measuring ? ordinaryMineralNeed.map((x) => x * ordinaryScale) :
-        materialBids.map((bid) => productionMetal(bid, pm, mineralResponse));
+        metalBids.map((bid) => productionMetal(bid, pm, mineralResponse));
 
       const priceMaterials = (weights: number[]) => priceMix(depot.gross.available, ordinaryMix, recipes, weights,
         P.metalMix.substitution, { level: pm, strike: depot.strike });
@@ -1268,12 +1469,15 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const rents = each((_, i) => P.rentShare.food * pf * (at(foodSupply, i) - at(syntheticFood, i)) +
         at(currentLeases, i).received + P.rentShare.fuel * (at(fuelReceipts, i) + Math.max(0, at(gridServices, i))) +
         P.rentShare.mineral * (pm * (at(mineralSupply, i) - at(secondaryMetal, i)) + at(li, i).primarySold * cells.price));
-      const structureIncome = each((_, i) => at(capitalProceeds, i) - at(fuelCosts, i) - pm * at(ordinaryMineral, i) - at(li, i).other * cells.price);
-      const operating = each((_, i) => at(structureIncome, i) + at(processingSales, i) - at(retirements, i).business);
+      // 'pk': profit is what is left of sales after wages, the AI bill,
+      // leases, fuel and metal. Robots earn nothing apart from it.
+      const structureIncome = each((_, i) => (paidNow ? at(paidNow, i).proceeds : at(capitalProceeds, i)) - at(fuelCosts, i) - pm * at(ordinaryMineral, i) - at(li, i).other * cells.price);
+      const operating = each((_, i) => at(structureIncome, i) + at(processingSales, i) - at(retirements, i).business -
+        (pk ? at(retirements, i).wear.robots : 0));
       const foreign = !returns ? openingReturns : returns(each((c, i) => {
         const net = at(operating, i);
-        const owners = at(robotPay, i) + at(aiIncome, i) + at(makerShares, i) * robotRents + c.chipShare * chipRents;
-        const machines = owners - at(depreciationAllowance, i);
+        const owners = at(robotPay, i) + at(aiEarned, i) + at(makerShares, i) * robotRents + c.chipShare * chipRents;
+        const machines = owners - at(allowance, i);
         return net - at(businessRate, i) * Math.max(0, net) + machines
           - at(machineRate, i) * Math.max(0, machines) + at(rents, i) * (1 - c.fiscalCapacity * P.tax.resourceRent);
       }));
@@ -1290,10 +1494,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       for (let i = 0; i < n; i++) {
         const c = inputs[i] as CountryInput;
         const inc: IncomeBySource = {
-          human: at(wages, i),
+          human: paidNow ? at(paidNow, i).wages : at(wages, i),
           structures: at(structureIncome, i),
           robots: at(robotPay, i),
-          ai: at(aiIncome, i),
+          ai: at(aiEarned, i),
           makers: at(makerShares, i) * robotRents + c.chipShare * chipRents,
           food: pf * at(foodSupply, i),
           fuel: at(fuelReceipts, i) + Math.max(0, at(gridServices, i)),
@@ -1306,12 +1510,12 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         const exShelter = inc.human + inc.structures + inc.robots + inc.ai + inc.makers + inc.food + inc.fuel + inc.sites + inc.mineral + inc.experience + inc.foreign;
         const natural = at(rents, i);
         const tauO = at(payBasis, i).ordinary;
-        const wagesTax = at(directTax, i);
+        const wagesTax = paidNow ? at(paidNow, i).tax : at(directTax, i);
         const rev: RevenueBySource = {
           ordinary: wagesTax.personal + tauO * (inc.human - wagesTax.covered + inc.food + inc.fuel +
             inc.sites + inc.mineral - natural - at(processingSales, i) + inc.experience),
           business: at(businessRate, i) * Math.max(0, at(operating, i)),
-          machines: at(machineRate, i) * Math.max(0, inc.robots + inc.ai + inc.makers - at(depreciationAllowance, i)),
+          machines: at(machineRate, i) * Math.max(0, inc.robots + inc.ai + inc.makers - at(allowance, i)),
           resourceRent: c.fiscalCapacity * P.tax.resourceRent * natural,
           foreignIncome: c.fiscalCapacity * P.tax.foreignIncome * Math.max(0, inc.foreign - at(sovereignIncome, i)),
           sovereignFund: at(sovereignIncome, i),
@@ -1328,7 +1532,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           exShelter, at(trendSaving, i), P.windfall.saving);
         windfall.push(plan);
         const savingRate = plan.rate;
-        let obligations: number;
+        let obligations: number, opening = 0;
         if (primaryPerPerson) {
           obligations = at(primaryPerPerson, i) * at(pop, i) * at(currentIndex, i) * at(serviceIndex, i) + limit.interest;
         } else {
@@ -1337,8 +1541,64 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
           const propensity = 1 - at(placedNow, i) * savingRate;
           const openingConsumption = (propensity * exShelter + at(placedNow, i) * at(initialBorrowing, i)) / (1 - propensity * h);
           obligations = fixedRevenue + tauO * h * openingConsumption - c.budgetBalanceShare * c.gdp;
+          opening = openingConsumption;
         }
-        const allocation = allocateIncome({
+        let allocation: { consumption: number; borrowed: number };
+        if (paidNow) {
+          // UBI and the public budget are spent in full, take-home pay at a
+          // fixed share. Owners spend what they spent per head in 2026, and
+          // a share of any rise since then in what is paid out to them.
+          const tau = tauO * h, keep = h * (1 - tauO), rate = at(payout, i) * P.ubiShareOfSurplus;
+          const takeHome = inc.human - wagesTax.personal - tauO * (inc.human - wagesTax.covered);
+          const wear = at(retirements, i).machines + at(retirements, i).business;
+          const earnings = inc.structures + inc.robots + inc.ai + inc.makers + natural + at(processingSales, i) -
+            rev.machines - rev.business - rev.resourceRent - wear;
+          const abroad = inc.foreign - rev.foreignIncome - rev.sovereignFund;
+          const distributed = at(payoutRatio, i) * Math.max(0, earnings + abroad);
+          const other = (inc.food + inc.fuel + inc.sites + inc.mineral - natural - at(processingSales, i) + inc.experience) * (1 - tauO);
+          const own = at(issuer, i), room = own ? Infinity : limit.limit;
+          if (!dt) {
+            // Fit 2026 to the opening spending. Investment is no longer cut
+            // to fit saving, so one world factor on private spending lets
+            // all of 2026 output be sold. What take-home pay does not cover
+            // is owners' spending. Where pay exceeds it, part of pay is kept.
+            const paid = (spent: number) => Math.min(obligations, fixedRevenue + tau * spent + room);
+            const aim = paid(opening) + (opening - paid(opening)) / level;
+            const handout = rate * Math.max(0, fixedRevenue + tau * aim - obligations) + at(pooling, i);
+            const rest = aim - paid(aim) - handout - takeHome;
+            wageSpending[i] = rest >= 0 ? 1 : (aim - paid(aim) - handout) / takeHome;
+            ownersBase[i] = Math.max(0, rest) / (at(pop, i) * at(currentIndex, i));
+            owners0[i] = distributed + other + keep * aim;
+          }
+          const extra = at(extraUbi, i), due = obligations + extra;
+          const base = at(ownersBase, i) * at(pop, i) * at(currentIndex, i);
+          const gain = distributed + other - at(owners0, i);
+          const spend = (k: number) => {
+            const fixed = at(pooling, i) + extra + at(wageSpending, i) * takeHome + base + k * gain, slope = ration * k * keep;
+            let consumption = (obligations + ration * (fixed + rate * (fixedRevenue - due))) / (1 - ration * rate * tau - slope);
+            let borrowed = 0;
+            if (fixedRevenue + tau * consumption < due) {
+              consumption = (obligations + ration * fixed) / (1 - slope);
+              borrowed = Math.max(0, due - fixedRevenue - tau * consumption);
+              if (borrowed > room) {
+                borrowed = room;
+                consumption = (fixedRevenue + borrowed + ration * fixed) / (1 - tau - slope);
+              }
+            }
+            return { consumption, borrowed };
+          };
+          allocation = spend(0);
+          if (P.ownersSpending > 0 && gain + keep * allocation.consumption > 0) allocation = spend(P.ownersSpending);
+          const { consumption, borrowed } = allocation;
+          const state = Math.min(obligations, fixedRevenue + tau * consumption + borrowed - extra);
+          const ubi = rate * Math.max(0, fixedRevenue + tau * consumption - due) + extra;
+          const ownersIncome = distributed + other + keep * consumption;
+          accounts.push({
+            ownersBase: base, ownersIncome, desired: (consumption - state) / ration, privateSpending: consumption - state,
+            unspent: takeHome + ubi + at(pooling, i) + ownersIncome - (consumption - state),
+            retained: earnings + abroad - distributed + wear,
+          });
+        } else allocation = allocateIncome({
           income: exShelter, revenue: fixedRevenue, housingShare: h, ordinaryTax: tauO, obligations,
           borrowingLimit: limit.limit, savingRate, placed: at(placedNow, i), payoutRate: at(payout, i) * P.ubiShareOfSurplus,
           transfer: at(pooling, i),
@@ -1348,13 +1608,13 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         inc.shelter = h * cons;
         rev.ordinary += tauO * inc.shelter;
         const y = exShelter + inc.shelter;
-        const surplus = Math.max(0, fixedRevenue + tauO * inc.shelter - obligations);
+        const surplus = Math.max(0, fixedRevenue + tauO * inc.shelter - obligations - at(extraUbi, i));
         income.push(inc);
         revenue.push(rev);
         gni.push(y);
         consumption.push(cons);
         borrowed.push(allocation.borrowed);
-        savings.push(Math.max(0, y + at(pooling, i) - cons));
+        savings.push(pk ? y + at(pooling, i) - cons : Math.max(0, y + at(pooling, i) - cons));
         publicSpending.push(obligations);
         potential.push(P.ubiShareOfSurplus * surplus);
       }
@@ -1384,16 +1644,27 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         }
       }
 
+      for (let i = 0; i < n; i++) ubiPool[i] = at(ubiPool, i) + at(extraUbi, i);
+
       // Issue final contracts against actual saving only. A high-return
       // destination can attract investment even when every country has
       // more proposals than its own savers could finance.
       const cost = commitments.map((x) => x.cost);
       const domestic = each((_, i) => Math.max(0, at(gni, i) - at(foreign.income, i)));
-      const { investment, scarcity, sought } = matchSaving(foreignBids, domestic, cost, savings);
+      // 'pk': every order that passed the physical limits is financed.
+      // What saving does not cover is the current account.
+      const { investment, scarcity, sought } = pk
+        ? { investment: cost.map((x) => ration * x), scarcity: 0, sought: cost.map((x, i) => Math.max(0, ration * x - at(savings, i))) }
+        : matchSaving(foreignBids, domestic, cost, savings);
+      // Sales of the general good equal its output when the world's
+      // investment equals the world's saving. Move the level by the gap.
+      const levelTarget = sold ? level * (1 + (total(investment) - total(savings)) / total(sold.map((w) => w.q))) : 1;
+      if (!(levelTarget > 0)) throw new InfeasibleTrial('Saving exceeds all output in ' + year);
       const wanted = total(sought);
       const financed = each((_, i) => at(cost, i) > 0 ? at(investment, i) / at(cost, i) : 1);
       const fundNow = commitments.map((x, i) => x.fraction * at(financed, i));
       const normalSaving = each((_, i) => {
+        if (pk) return at(savings, i);
         const rate = at(windfall, i).rate;
         const retained = at(gni, i) - at(potential, i) * at(payout, i);
         return Math.max(0, rate * retained - at(borrowed, i));
@@ -1402,6 +1673,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const lendable = total(spareNormal);
       const lendShare = lendable > 0 ? Math.min(1, wanted / lendable) : 1;
       const placedTarget = each((_, i) => {
+        if (pk) return 1;
         const normal = at(normalSaving, i);
         return normal > 0 ? 1 - at(spareNormal, i) / normal * (1 - lendShare) : 1;
       });
@@ -1434,7 +1706,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       return {
         foreign, mix, rawHardware: rawMix.hardware, orders, buyerCost, mixTarget, cells, spotPack, li, fabrication, processingSales, rents, foodSupply, mineralSupply, experienceSupply, ordinaryMineral, mineralDemand, income, revenue, gni,
         consumption, savings, windfall, borrowed, publicSpending, costTarget, cost, scarcity, sought, shelterPrices, ubiPool, ubiPotential, transfers, investment, fundNow, financed, placedTarget, normalSaving, realNow, shares, foodDemand, foodBids, foodShares, travelWeight, travelShares,
-        experienceDemand,
+        experienceDemand, metalBids, sold, paidNow, ration, accounts, levelTarget, extraUbi,
       };
     };
 
@@ -1446,7 +1718,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         P.experienceSubstitution, P.supplyElasticity.experience, total(experienceCapacity));
       const fuel = fuelPrice;
       const mineral = measuring ? 1 : clearMetal({
-        ...metalMarket, fabrication: ev.fabrication, hardware: ev.buyerCost, supply: ev.mix.value * metalUnit,
+        ...metalMarket, ordinary: ev.metalBids, fabrication: ev.fabrication, hardware: ev.buyerCost, supply: ev.mix.value * metalUnit,
         warehouses: { gross: grossMetal, strike: depot.strike, relative: ev.mix.relative },
       }, ev.investment, price.mineral);
       return { food, fuel, mineral, experience };
@@ -1455,9 +1727,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     const solver = new MarketSolver();
     const pool = P.toggles.blocPooling;
     const transferScale = histories.map((h, i) => h.at(-1)?.gni ?? inputs[i]!.gdp);
-    const vector = (prices: typeof prevPrices, saving: number[], cost: number[], orders: number[], transfer: number[], mix: number[]) => {
-      const v = new Float64Array(3 + mix.length + (pool ? 4 : 3) * n);
+    const vector = (prices: typeof prevPrices, saving: number[], cost: number[], orders: number[], transfer: number[], mix: number[], level: number) => {
+      const v = new Float64Array(3 + mix.length + (pool ? 4 : 3) * n + (pk ? 1 : 0));
       v.set(mix, v.length - mix.length);
+      if (pk) v[v.length - mix.length - 1] = Math.log(level);
       v[0] = Math.log(prices.food);
       v[1] = Math.log(prices.mineral);
       v[2] = Math.log(prices.experience);
@@ -1483,9 +1756,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         matchedCredit[i] = Math.min(1, Math.max(0, v[3 + 2 * n + i]!));
         if (pool) pooling[i] = v[3 + 3 * n + i]! * transferScale[i]!;
       }
-      return evaluate(price, placed, matchedCredit);
+      if (pk) pressure = Math.exp(v[v.length - recipes.length - 1]!);
+      return evaluate(price, placed, matchedCredit, pressure);
     };
-    let ev = evaluate(price, placed, matchedCredit);
+    let ev = evaluate(price, placed, matchedCredit, pressure);
     let iterations = 0;
     let residual = Infinity;
     for (; iterations < SOLVER_MAX_ITERATIONS; iterations++) {
@@ -1504,11 +1778,11 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         Math.abs(Math.log(target.food / price.food)),
         Math.abs(Math.log(target.mineral / price.mineral)), ...mixShare.map((x, k) => Math.abs(ev.mixTarget[k]! - x)),
         Math.abs(Math.log(target.experience / price.experience)),
-        gap,
+        gap, pk ? Math.abs(Math.log(ev.levelTarget / pressure)) : 0,
       );
       if (residual < SOLVER_TOLERANCE) break;
-      const point = vector(price, placed, currentIndex, matchedCredit, pooling, mixShare);
-      const delta = vector(target, ev.placedTarget, ev.costTarget, ev.financed, ev.transfers, ev.mixTarget);
+      const point = vector(price, placed, currentIndex, matchedCredit, pooling, mixShare, pressure);
+      const delta = vector(target, ev.placedTarget, ev.costTarget, ev.financed, ev.transfers, ev.mixTarget, ev.levelTarget);
       for (let i = 0; i < delta.length; i++) delta[i] = delta[i]! - point[i]!;
       ev = solver.step(point, delta, residual, tryPoint);
     }
@@ -1518,6 +1792,33 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
     // must commission exactly zero equipment, even at sub-cent residuals.
     matchedCredit = ev.financed;
     const funded = ev.fundNow;
+    const soldNow = ev.sold, paidNow = ev.paidNow;
+    if (soldNow && paidNow) {
+      // The year's accounts record what was sold, not what was expected.
+      soldNow.forEach((w, i) => {
+        const pay = at(paidNow, i), c = inputs[i]!;
+        output[i] = w.q;
+        aiWorkers[i] = w.office.byMachine;
+        aiCost[i] = w.aiBill;
+        aiIncome[i] = pay.aiIncome;
+        physical[i] = w.hands.mix;
+        made[i] = {
+          thinking: w.office.mix, output: w.q,
+          work: { total: w.q / (at(grossOutput0, i) * at(productivity, i)), thinkingShare: at(payrollWeight, i) },
+        };
+        displacement[i] = c.cognitiveShare * w.office.mix.machineShare + (1 - c.cognitiveShare) * w.hands.mix.machineShare;
+        wages[i] = pay.wages;
+        payThinking[i] = pay.payOffice;
+        payPhysical[i] = pay.payHands;
+        employeeGross[i] = pay.gross;
+        directTax[i] = pay.tax;
+        retained[i] = 1 - at(currentLeases, i).paid / (w.q - w.aiBill);
+      });
+    }
+    // Demand for general output is what was sold plus the private orders
+    // for it that could not be filled. Public purchases were all filled.
+    const publicGeneral = total(each((_, i) => ev.accounts[i] ? (at(ev.consumption, i) - at(ev.accounts, i).privateSpending) * at(ev.shares, i).general : 0));
+    const demandFactor = soldNow ? 1 + (1 / ev.ration - 1) * (1 - publicGeneral / total(soldNow.map((w) => w.q))) : 1;
     const closedMetals = depot.close(ev.mix.release);
     storedMetals = closedMetals;
     componentPrices = ev.mix.relative;
@@ -1637,7 +1938,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       };
       // In a closed market, the final solver tolerance is not a
       // tradable financial asset. Keep the two sides identical.
-      const settledSaving = P.externalScale ? at(ev.savings, i) : investmentTotal;
+      const settledSaving = P.externalScale || pk ? at(ev.savings, i) : investmentTotal;
       const currentAccount = settledSaving - investmentTotal;
       const machineSpend = investmentTotal - at(paid, i).structures;
       // Charge each buyer for the actual metal embodied in that product.
@@ -1647,8 +1948,9 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const computing = paidShare * plan.compute + at(paid, i).compute * 1e6 * P.computeMetalPerKw * paidPremium.compute;
       const processing = paidShare * plan.processing + processingMetal(at(paid, i), i) * paidPremium.mines;
 
-      const fiscal = settleBudget(at(debt, i), at(limits, i).interest, at(ev.publicSpending, i), total(Object.values(at(ev.revenue, i))),
-        at(ev.borrowed, i), at(ev.ubiPool, i) - at(ev.transfers, i));
+      // UBI paid from a deficit is owed like any other outlay, and is not a share of a surplus.
+      const fiscal = settleBudget(at(debt, i), at(limits, i).interest, at(ev.publicSpending, i) + at(ev.extraUbi, i), total(Object.values(at(ev.revenue, i))),
+        at(ev.borrowed, i), at(ev.ubiPool, i) - at(ev.transfers, i) - at(ev.extraUbi, i));
       const shelterPrice = at(ev.shelterPrices, i);
       priceIndex[i] = at(currentIndex, i);
       const deflator = at(pop, i) * at(priceIndex, i);
@@ -1724,6 +2026,34 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       const book = at(books, i);
       const wear = at(retirements, i).wear;
       const business = operatingAccount(book, wear, uses, inc, at(ev.revenue, i), at(ev.rents, i), at(ev.processingSales, i), c);
+      let flows: Pick<CountryYear, 'capacity' | 'utilisation' | 'jobless' | 'bankLoans' | 'deposits' | 'outputPerKwh' | 'pk'> = {};
+      if (soldNow && paidNow && expectedWork) {
+        // Loans are repaid as the assets they bought wear out. Profit kept
+        // in the firm pays first; the bank lends the rest.
+        const w = at(soldNow, i), pay = at(paidNow, i), account = at(ev.accounts, i), planned = at(expectedWork, i);
+        const repaid = at(bankLoans, i) * business.depreciation / business.operating;
+        flows = {
+          capacity: at(capacity, i), utilisation: w.q / at(capacity, i),
+          jobless: at(employed, i) - pay.hired.office - pay.hired.physical,
+          bankLoans: at(bankLoans, i), deposits: at(deposits, i), outputPerKwh: w.q / (use.total * 1e9),
+          pk: {
+            filled: ev.ration, wantedInvestment: at(ev.cost, i), demand: w.q * demandFactor, expectedGrowth: at(salesGrowth, i),
+            need: { office: at(needOffice, i), physical: at(needPhysical, i) },
+            available: { office: at(thinkers, i), physical: at(makers, i) },
+            byPeople: { office: w.office.byPeople, physical: w.hands.byPeople },
+            byMachine: { office: w.office.byMachine, physical: w.hands.byMachine },
+            hired: pay.hired,
+            payPerTask: { office: pay.payOffice / at(tasksPerOffice, i), physical: pay.payHands / at(tasksPerHand, i) },
+            top: pay.top, share: { office: at(wageShare.office, i), physical: at(wageShare.physical, i) },
+            aiBill: w.aiBill, profit: inc.structures,
+            expectedOutput: planned.q, expectedNet: planned.q - planned.aiBill,
+            ownCurrency: at(issuer, i), extraUbi: at(ev.extraUbi, i), atWork: at(atWork, i),
+            wageSpending: at(wageSpending, i), ownersBase: account.ownersBase, ownersIncome: account.ownersIncome,
+            desiredSpending: account.desired, privateSpending: account.privateSpending, unspent: account.unspent,
+            retained: account.retained, newLoans: Math.max(0, investmentTotal + repaid - account.retained), repaid,
+          },
+        };
+      }
       const drillingSpend = perFuel((k) => plantBill ? processing * (at(paid, i)[k] / plantBill) : 0);
       books[i] = rollBook(book, wear, uses, at(ledger, i), c, pack.assembly * quote * at(localCost, i) + ev.cells.chemical + P.storage.metalPerKwh * (paidPremium.storage + quote * assemblyCharge), at(inherited, i).book, drillingSpend, upgradeSpending, at(mineStarts, i).commission.book);
       const salary = realPay(at(employeeGross, i), at(priceIndex, i));
@@ -1756,7 +2086,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         constructionInProgress: at(pending, i).structures,
         projects: at(ledger, i),
         productivity: at(productivity, i),
-        wage: at(wages, i) / at(employed, i),
+        wage: at(wages, i) / (paidNow ? at(paidNow, i).hired.office + at(paidNow, i).hired.physical : at(employed, i)),
         thinkerShare: at(thinkerShare, i),
         payThinking: at(payThinking, i) * at(jobs, i).officeSchedule,
         payPhysical: at(payPhysical, i) * at(jobs, i).physicalSchedule,
@@ -1780,7 +2110,7 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         foreignIncome: inc.foreign, crossBorder: at(ev.foreign.accounts, i),
         transfers: at(ev.transfers, i),
         currentAccount,
-        financing: { ...at(foreignBids, i), budget: at(credit, i), position: at(claims, i), revaluation: 0,
+        financing: { ...at(foreignBids, i), budget: pk ? investmentTotal : at(credit, i), position: at(claims, i), revaluation: 0,
           scarcity: ev.scarcity, requested: at(ev.cost, i), sought: at(ev.sought, i) },
         netForeignAssets: at(assets, i),
         energy,
@@ -1813,11 +2143,12 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
         publicSpending: at(ev.publicSpending, i),
         budget: fiscal.account,
         serviceShortfall: fiscal.shortfall,
-        depreciationAllowance: at(depreciationAllowance, i),
+        depreciationAllowance: pk ? at(retirements, i).wear.compute : at(depreciationAllowance, i),
         ubiProgram: pooledBloc[i] ? (blocPrograms.get(pooledBloc[i] as string) as UbiProgram) : (programs[i] as UbiProgram),
         ubiPool: at(ev.ubiPool, i),
         ubiPerPerson: at(ev.ubiPool, i) / deflator,
         ubiPotentialPerPerson: at(ev.ubiPotential, i) / deflator,
+        ...flows,
       });
       realPc[i] = realConsumption;
       prevShelterPrice[i] = shelterPrice;
@@ -1949,6 +2280,10 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       savingsPlaced: normalSaving > 0 ? total(ev.investment) / normalSaving : 1,
       energyPerDollar: (total(energyUse.map((e) => e.total)) * 1e9) / worldGdp,
       solver: { status: converged ? 'converged' : 'not_converged', iterations, residual },
+      ...(soldNow ? {
+        utilisation: total(soldNow.map((w) => w.q)) / total(capacity),
+        excessDemand: total(ev.accounts.map((x) => x.desired - x.privateSpending)) + total(ev.cost) - total(ev.investment),
+      } : {}),
     });
 
     // ── Advance state to next year ────────────────────────────────────────
@@ -2007,6 +2342,13 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       machineShare[i] = Math.min(1, Math.max(0, (inc.robots + inc.ai + inc.makers) / at(ev.gni, i)));
       const history = countries[c.iso3]!;
       labor[i] = advanceLabor(c, at(labor, i), row, history[0]!, history[dt - 1], P);
+      if (row.pk) {
+        hiredShare[i] = (row.pk.hired.office + row.pk.hired.physical) / row.jobs.employed;
+        bankLoans[i] = at(bankLoans, i) + row.pk.newLoans - row.pk.repaid;
+        deposits[i] = at(deposits, i) + row.pk.unspent;
+        at(demandPast, i).shift();
+        at(demandPast, i).push(row.pk.demand);
+      }
 
       physicalBefore[i] = at(physical, i).machineShare;
     }
@@ -2032,9 +2374,28 @@ function runWorld(inputs: CountryInput[], params: Params, run: Run, onYearComple
       bill: (total(ev.fabrication) + total(structuresPlan) + value(hardwareMinerals, ev.buyerCost) - total(hardwareMinerals)) / metalUnit, credit: total(ev.investment) / metalUnit,
       scrap: value(offers.recycled, componentPrices), conventional: value(offers.primary, componentPrices),
     };
+    // The 2026 level only fitted spending to the opening output.
+    if (pk && !dt) pressure = 1;
+    if (paidNow) lastPay = {
+      office: paidNow.map((x, i) => x.payOffice / at(tasksPerOffice, i)),
+      physical: paidNow.map((x, i) => x.payHands / at(tasksPerHand, i)),
+      officeAlone: paidNow.map((x, i) => x.officeAlone / at(tasksPerOffice, i)),
+    };
     prevShares = ev.shares;
     prevPrices = { ...price };
     onYearComplete?.(year);
+    } catch (error) {
+      // 'pk': a year that cannot be completed ends the run. Hand the
+      // finished years on with the error so that they can still be read.
+      if (pk && dt > 0 && error instanceof Error) {
+        for (const c of inputs) countries[c.iso3]!.length = dt;
+        world.length = dt;
+        const result: SimulationResult = { params, years: years.slice(0, dt), inputs, countries, world, issues: [] };
+        result.issues = checkInvariants(result);
+        Object.assign(error, { stopped: { year, result } });
+      }
+      throw error;
+    }
   }
 
   const result: SimulationResult = { params, years, inputs, countries, world, issues: [] };

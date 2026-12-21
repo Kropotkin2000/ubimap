@@ -115,6 +115,19 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       if (Math.abs(value) > 1e-5 * worldGdp) err('world-sum', year, `world ${name} sum to ${((value / worldGdp) * 100).toExponential(2)}% of world GDP, not 0`);
     }
     if (world.savingsPlaced < -REL_TOL || world.savingsPlaced > 1 + 1e-5) err('savings', year, `${(world.savingsPlaced * 100).toFixed(3)}% of savings were invested`);
+    if (P.framework === 'pk') {
+      // 'pk': investment is not cut to fit saving. World saving equals world
+      // investment only because output is what was sold, at one rate of use.
+      const invested = sum(rows.map((r) => r.investment)), unspent = sum(rows.map((r) => r.savings));
+      if (Math.abs(unspent - invested) > 1e-5 * worldGdp) err('savings', year, 'world saving differs from world investment');
+      const sold = sum(rows.map((r) => r.grossGeneralOutput)), capacity = sum(rows.map((r) => r.capacity ?? NaN));
+      const use = world.utilisation ?? NaN, excess = world.excessDemand ?? NaN;
+      if (!(use > 0 && use <= 1 + REL_TOL) || Math.abs(use * capacity - sold) > REL_TOL * sold ||
+          !(excess >= -1e-5 * worldGdp) || (use < 1 - 1e-5 && excess > 1e-5 * worldGdp) ||
+          rows.some((r) => Math.abs((r.utilisation ?? NaN) - use) > 1e-5 || Math.abs(r.grossGeneralOutput - use * (r.capacity ?? NaN)) > 1e-5 * r.grossGeneralOutput)) {
+        err('market-clearing', year, 'general output is not what was sold at one world rate of use of capacity');
+      }
+    }
 
     const domesticFood = sum(rows.map((r) => r.food.production));
     const factoryFood = sum(rows.map((r) => r.materials.syntheticFood));
@@ -342,13 +355,36 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
         err('career-paths', year, 'worker histories disagree with starting or current occupation counts', iso3);
       }
       const grossTasks = r.grossGeneralOutput * (1 - P.capitalShare);
-      const localBill = r.grossGeneralOutput - grossTasks * r.officeTaskShare * r.officeAutomated;
+      const k = r.pk;
+      // 'pk': the AI bill is what was invoiced, not a share of output.
+      const localBill = r.grossGeneralOutput - (k ? k.aiBill : grossTasks * r.officeTaskShare * r.officeAutomated);
       if (!(r.afterLeases > 0 && r.afterLeases <= 1) ||
           !close(localBill * r.afterLeases + r.energy.sites.paid, localBill)) {
         err('lease-income', year, 'site payments do not reconcile to production income', iso3);
       }
       const taskBill = grossTasks * r.afterLeases;
-      if (!(r.officeTaskShare > 0 && r.officeTaskShare < 1) ||
+      if (k) {
+        // 'pk': every task is done by a machine or a person, machines only
+        // inside the automatable share, people only as far as there are
+        // people. Pay is a fixed share of what the work is worth and goes to those hired.
+        const kind = (role: 'office' | 'physical', tasks: number, heads: number, schedule: number, paid: number) => {
+          const needed = k.need[role] * r.grossGeneralOutput, share = k.byPeople[role] / k.available[role];
+          const rule = k.share[role] * k.top[role];
+          return close(k.byPeople[role] + k.byMachine[role], needed) && k.byMachine[role] <= tasks * needed * (1 + REL_TOL) + 1e-9 &&
+            k.byMachine[role] >= 0 && k.byPeople[role] >= 0 && share <= 1 + REL_TOL && close(k.hired[role], share * heads) &&
+            close(paid / schedule, rule) && (t > 0 || close(k.top[role], schedule * r.grossGeneralOutput * r.afterLeases / heads / (k.need[role] * r.grossGeneralOutput / k.available[role])));
+        };
+        const officeHeads = jobs.employed * r.thinkerShare, handHeads = jobs.employed * (1 - r.thinkerShare);
+        if (!kind('office', r.cognitiveAdoption, officeHeads, jobs.officeSchedule, r.payThinking) ||
+            !kind('physical', r.physicalAdoption, handHeads, jobs.physicalSchedule, r.payPhysical) ||
+            !close(r.income.human, r.payThinking * k.hired.office + r.payPhysical * k.hired.physical) ||
+            !close(r.jobless ?? NaN, jobs.employed - k.hired.office - k.hired.physical) || (r.jobless ?? NaN) < -REL_TOL * jobs.employed ||
+            (!t && (!close(r.payThinking * officeHeads, taskBill * r.officeTaskShare) || !close(r.payPhysical * handHeads, taskBill * (1 - r.officeTaskShare)))) ||
+            r.income.robots !== 0 ||
+            r.income.structures > r.grossGeneralOutput - r.income.human - k.aiBill - r.energy.sites.paid + REL_TOL * r.grossGeneralOutput) {
+          err('task-pay', year, 'tasks, hiring or pay do not follow from what was sold', iso3);
+        }
+      } else if (!(r.officeTaskShare > 0 && r.officeTaskShare < 1) ||
           !close(r.payThinking * jobs.employed * r.thinkerShare, taskBill * r.officeTaskShare * (1 - r.officeAutomated)) ||
           !close(r.payPhysical * jobs.employed * (1 - r.thinkerShare), taskBill * (1 - r.officeTaskShare) * (1 - r.physicalAutomated))) {
         err('task-pay', year, 'human payroll does not reconcile to the value and automation of each kind of task', iso3);
@@ -412,11 +448,13 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       if (e.machineUtilisation < 0 || e.machineUtilisation > 1) err('share-range', year, `machine utilisation ${e.machineUtilisation}`, iso3);
       if (r.laborForce <= 0 || r.laborForce > r.pop || r.olderShare < 0 || r.olderShare > 1 || r.additionalSurvivors < 0) err('population', year, 'invalid workforce or age structure', iso3);
       const saved = P.homeEnergyShare * c.energyTwh * world.processIntensity * P.workEnergyShare *
-        jobs.employed / (c.laborForce * (1 - c.work.unemployment)) * (1 - r.hoursShare);
+        (k ? k.atWork : jobs.employed) / (c.laborForce * (1 - c.work.unemployment)) * (1 - r.hoursShare);
       const paused = P.homeEnergyShare * c.energyTwh * world.processIntensity * P.workEnergyShare * jobs.inactive / c.laborForce;
       if (!(r.hoursShare > 0 && r.hoursShare <= 1) || !close(e.travelSavedTwh, saved) || !close(e.travelPausedTwh, paused) ||
-        !close(r.income.human, jobs.employed * r.wage) ||
-        !close(r.wage, r.payThinking * r.thinkerShare + r.payPhysical * (1 - r.thinkerShare))) {
+        // 'pk': wages go to the people hired, and to nobody else.
+        !close(r.income.human, (k ? k.hired.office + k.hired.physical : jobs.employed) * r.wage) ||
+        !close(r.wage, k ? (r.payThinking * k.hired.office + r.payPhysical * k.hired.physical) / (k.hired.office + k.hired.physical) :
+          r.payThinking * r.thinkerShare + r.payPhysical * (1 - r.thinkerShare))) {
         err('work-hours', year, 'hours, travel energy or labor earnings disagree', iso3);
       }
       if ([...Object.values(e.demand), ...Object.values(e.supply), ...Object.values(e.additions), e.storageGwh, e.storageBuiltGwh, e.unservedTwh].some((x) => x < -1e-8)) {
@@ -535,8 +573,9 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
           !close(tender.contracted, tender.bid * world.build.auction.volume) ||
           !(tender.machine >= 0 && tender.generation >= 0 && tender.demandTwh >= 0) ||
           !Number.isFinite(tender.machine + tender.generation + tender.demandTwh + tender.spareTwh) ||
-          tender.machine * tender.affordable + tender.generation * 1e9 * tender.demandTwh >
-            r.financing.budget * (1 + REL_TOL) + 1e-5 ||
+          // 'pk': no order is cut for lack of money, so there is no budget to stay within.
+          (!k && tender.machine * tender.affordable + tender.generation * 1e9 * tender.demandTwh >
+            r.financing.budget * (1 + REL_TOL) + 1e-5) ||
           tender.demandTwh < ledger.connections.robots.need * (1 - REL_TOL) - 1e-8) {
         err('robot-orders', year, 'robot orders or associated electricity exceed an earlier offer', iso3);
       }
@@ -621,6 +660,27 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       }
       const savingGap = r.gni + r.transfers - r.consumption - r.savings;
       if (Math.abs(savingGap) > 1e-5 * r.gni) err('saving', year, `income − consumption − saving = ${((savingGap / r.gni) * 100).toExponential(2)}% of GNI`, iso3);
+      if (k) {
+        // 'pk': people and owners cannot spend more than they wanted, loans
+        // cover what kept profit does not, and both stocks move by flows.
+        const last = result.countries[iso3]![t - 1];
+        const loans = last ? last.bankLoans! + last.pk!.newLoans - last.pk!.repaid : 0;
+        const held = last ? last.deposits! + last.pk!.unspent : 0;
+        const scale = Math.max(1, r.gni);
+        if (Math.abs(r.bankLoans! - loans) > REL_TOL * scale || Math.abs(r.deposits! - held) > REL_TOL * scale ||
+            Math.abs(k.newLoans - Math.max(0, r.investment + k.repaid - k.retained)) > REL_TOL * scale ||
+            !(k.repaid >= 0 && k.repaid <= r.bankLoans! + REL_TOL * scale) ||
+            // Above full use every private purchase is filled in the same share, and none beyond it.
+            !(k.filled > 0 && k.filled <= 1) || (k.filled < 1 && (world.utilisation ?? 0) < 1 - 1e-5) ||
+            Math.abs(k.privateSpending - k.filled * k.desiredSpending) > REL_TOL * scale ||
+            Math.abs(r.investment - k.filled * k.wantedInvestment) > REL_TOL * scale ||
+            k.demand < r.grossGeneralOutput * (1 - REL_TOL) || (k.filled === 1 && !close(k.demand, r.grossGeneralOutput)) ||
+            !(k.wageSpending > 0 && k.wageSpending <= 1 + REL_TOL && k.ownersBase >= 0) ||
+            (k.wageSpending < 1 - REL_TOL && result.countries[iso3]![0]!.pk!.ownersBase > REL_TOL * scale) ||
+            !close(k.wageSpending, result.countries[iso3]![0]!.pk!.wageSpending)) {
+          err('saving', year, 'bank loans, deposits or owners\' spending do not move by their flows', iso3);
+        }
+      }
 
       // External accounts: trade + income from abroad + transfers = net lending abroad.
       const tradeBalance = GOODS.reduce((s, g) => s + r.netExports[g], 0);
@@ -631,15 +691,20 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       // Fiscal: nothing negative, UBI only from a surplus, revenue below income.
       const revenue = sum(Object.values(r.revenue));
       if (Object.values(r.revenue).some((x) => x < 0)) err('negative-revenue', year, 'a revenue line is negative', iso3);
-      const surplus = Math.max(0, revenue - r.publicSpending);
+      // 'pk': UBI paid from a deficit to keep capacity in use is owed before any surplus is counted.
+      const handout = k?.extraUbi ?? 0;
+      const surplus = Math.max(0, revenue - r.publicSpending - handout);
       const b = r.budget;
       const before = result.countries[iso3]![t - 1];
       const lastDebt = before ? before.budget.debt + before.budget.borrowed - before.budget.repaid : c.publicDebtShare * c.gdp;
       const financing = financingLimit(c, b.debt, before?.gdp ?? c.gdp, t, P, expectedRates.coupon);
       const cashTolerance = REL_TOL * Math.max(1, r.gdp);
       if (!close(b.debt, lastDebt) || !close(b.interest, financing.interest) || b.debt < 0 ||
-          b.borrowed < 0 || b.borrowed > financing.limit + cashTolerance || b.repaid < 0 || b.repaid > b.debt + cashTolerance ||
-          b.interest > r.publicSpending + cashTolerance || b.borrowed > Math.max(0, r.publicSpending - revenue) + cashTolerance) {
+          b.borrowed < 0 || (!k?.ownCurrency && b.borrowed > financing.limit + cashTolerance) || b.repaid < 0 || b.repaid > b.debt + cashTolerance ||
+          b.interest > r.publicSpending + cashTolerance || b.borrowed > Math.max(0, r.publicSpending + handout - revenue) + cashTolerance ||
+          // 'pk': a state with its own money pays everything it owes, and borrows exactly the gap.
+          (k?.ownCurrency && (r.serviceShortfall > cashTolerance || Math.abs(b.borrowed - Math.max(0, r.publicSpending + handout - revenue)) > cashTolerance)) ||
+          handout < 0 || (handout > 0 && !(k?.ownCurrency && P.ubiPolicy === 'fullUse'))) {
         err('public-debt', year, 'public debt service, rollover or new borrowing disagrees with the budget', iso3);
       }
       if (Math.abs(r.serviceShortfall - Math.max(0, r.publicSpending - revenue - b.borrowed)) > cashTolerance ||
@@ -648,7 +713,7 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
       }
       const rollout = ubiPayoutFraction(r.ubiProgram, { triggerDisplacement: P.ubiTriggerDisplacement, phaseInYears: P.ubiPhaseInYears });
       const contribution = P.ubiShareOfSurplus * rollout * surplus;
-      if (Math.abs(r.ubiPool - r.transfers - contribution) > cashTolerance ||
+      if (Math.abs(r.ubiPool - r.transfers - contribution - handout) > cashTolerance ||
           Math.abs(b.repaid - Math.min(b.debt, surplus - contribution)) > cashTolerance) {
         err('budget-allocation', year, 'debt repayment or UBI contribution exceeds the remaining surplus', iso3);
       }
@@ -660,9 +725,9 @@ export function checkInvariants(result: SimulationResult): ModelIssue[] {
         const target = (opening.publicSpending - opening.budget.interest) * population * r.priceIndex * age * serviceGrowth + b.interest;
         if (Math.abs(r.publicSpending - target) > cashTolerance) err('service-index', year, 'budget misses the indexed cost of public services', iso3);
       }
-      if (r.ubiPool - r.transfers > P.ubiShareOfSurplus * surplus + REL_TOL * r.gni ||
+      if (r.ubiPool - r.transfers - handout > P.ubiShareOfSurplus * surplus + REL_TOL * r.gni ||
           Math.abs(r.ubiPool - r.ubiPerPerson * r.pop * r.priceIndex) > REL_TOL * r.gni) err('ubi-budget', year, 'real payments or net contribution do not reconcile', iso3);
-      if (r.ubiPool < 0 || (!P.toggles.blocPooling && r.ubiPool > P.ubiShareOfSurplus * surplus * (1 + REL_TOL) + 1e-6 * r.gni)) {
+      if (r.ubiPool < 0 || (!P.toggles.blocPooling && r.ubiPool - handout > P.ubiShareOfSurplus * surplus * (1 + REL_TOL) + 1e-6 * r.gni)) {
         err('ubi-unfunded', year, `UBI ${r.ubiPool.toExponential(3)} exceeds ${P.ubiShareOfSurplus} of the budget surplus ${surplus.toExponential(3)}`, iso3);
       }
       if (revenue > r.gni) err('revenue-exceeds-income', year, 'the state collects more than national income', iso3);

@@ -23,7 +23,9 @@ export function checkSites(
       const fail = (why: string) => error('site-reservation', year, why, c.iso3);
       const r = rows[i]!, e = r.energy, s = sites[i]!, ledger = e.sites;
       const { operating: open, signed, paid, received } = ledger;
-      const gross = r.grossGeneralOutput * (1 - (1 - p.capitalShare) * r.officeTaskShare * r.officeAutomated);
+      // 'pk': leases are priced before sales are known, on expected output less its AI bill.
+      const gross = r.pk ? r.pk.expectedNet :
+        r.grossGeneralOutput * (1 - (1 - p.capitalShare) * r.officeTaskShare * r.officeAutomated);
       const full = e.capacity.solar + e.capacity.wind + e.capacity.imported + e.capacity.remote;
       const used = Object.values(e.demand).reduce((a, x) => a + x, 0);
       if (!close(ledger.valuePerTwh * Math.max(full, used), gross)) fail('lease revenue per TWh disagrees with buyer production');

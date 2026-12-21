@@ -1,11 +1,13 @@
-import { options, runScenario } from './scenarios';
+import { completed, options, runScenario } from './scenarios';
 
-const { pace, toggles, rates, efficiency, entry, year = 2036 } = options('run');
+const { pace, toggles, rates, efficiency, entry, year = 2036, framework } = options('run');
 const started = performance.now();
-const result = runScenario(pace, toggles, rates, efficiency, entry);
+const { result, failure } = completed(() => runScenario(pace, toggles, rates, efficiency, entry, framework));
+if (failure) console.error(`The run stopped in ${failure.stopped.year}. Years before it are complete.`);
 const { params } = result;
 const elapsed = performance.now() - started;
 const t = result.years.indexOf(year);
+if (t < 0 && failure) throw failure;
 if (t < 0) throw new Error(`year ${year} is outside ${params.startYear}–${params.endYear}`);
 
 const rows = result.inputs
@@ -50,3 +52,7 @@ console.log(`${errors.length} invariant errors, ${warnings.length} warnings`);
 for (const i of errors.slice(0, 15)) console.log(`  ERROR [${i.code}] ${i.year} ${i.iso3 ?? ''}: ${i.message}`);
 for (const i of warnings.slice(0, 8)) console.log(`  warn  [${i.code}] ${i.year} ${i.iso3 ?? ''}: ${i.message}`);
 if (errors.length > 0) process.exitCode = 1;
+if (failure) {
+  console.error(`Stopped in ${failure.stopped.year}:`);
+  throw failure;
+}
