@@ -40,10 +40,14 @@ export function moneyPanel(view: View, rows: CountryYear[]): string {
     ...prices, ['Capacity in use', pct(sum((r) => r.grossGeneralOutput) / sum((r) => r.capacity!), 1)],
     ['People with work', count(sum((r) => r.pk!.hired.office + r.pk!.hired.physical))],
     ['UBI added so that all output sells', pct(sum((r) => r.pk!.extraUbi) / gdp, 1) + ' of GDP'],
-    ['UBI paid by a tax on owners', pct(sum((r) => r.pk!.levy) / gdp, 1) + ' of GDP'],
+    ['UBI paid by a tax on owners', pct(sum((r) => r.pk!.topUp) / gdp, 1) + ' of GDP'],
+    ['Tax on owners for UBI', pct(sum((r) => r.pk!.levy) / gdp, 1) + ' of GDP'],
+    ...(rows.length > 1 ? [['UBI money that crosses borders', pct(sum((r) => Math.max(0, r.transfers)) / gdp, 1) + ' of GDP'] as [string, string]] : []),
     ['Public debt', pct(sum((r) => r.budget.debt) / gdp) + ' of GDP'], ['Interest paid on it', pct(sum((r) => r.pk!.bondIncome) / gdp, 1) + ' of GDP'],
-    ['Firms’ bank loans', pct(sum((r) => r.bankLoans!) / gdp) + ' of GDP'], ['Savings of people & owners since 2026', pct(sum((r) => r.deposits!) / gdp) + ' of GDP'],
+    ['Firms’ bank loans', pct(sum((r) => r.bankLoans!) / gdp) + ' of GDP'], ['Savings of people & owners', pct(sum((r) => r.deposits!) / gdp) + ' of GDP'],
+    ['Money kept by firms', pct(sum((r) => r.pk!.firmCash) / gdp) + ' of GDP'], ['Money kept by states', pct(sum((r) => r.pk!.stateCash) / gdp) + ' of GDP'],
+    ...(one ? [['Claims on other countries since 2026', pct(one.pk!.abroad / gdp) + ' of GDP'] as [string, string]] : []),
     ['Saved this year', money(sum((r) => r.pk!.unspent))],
   ]) + note('Firms make what they can sell and hire only for that. Pay for a task a machine can do is held down to what the machine costs, but not below what people will work for. Profit is what is left after costs, and its owners decide how much of it to spend.') +
-    note('Prices follow costs only as far as competition passes savings on. They rise when a country orders more than can be made, or more than foreigners will lend it the means to import. Debts and savings are fixed in money, so falling prices make both weigh more.'));
+    note('Prices follow costs only as far as competition passes savings on. They rise when a country orders more than can be made, or more than foreigners will lend it the means to import. Debts and savings are fixed in money, so falling prices make both weigh more. Every debt is owed to someone: the savings of people and owners plus the money of firms and states always equal bank loans, public debt and claims on other countries.'));
 }

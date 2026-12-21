@@ -402,7 +402,8 @@ export interface CountryYear {
   utilisation?: number;
   /** People attached to a job who had no work because there were no sales for it. */
   jobless?: number;
-  /** Opening stocks: bank loans to firms, and deposits of households and owners. */
+  /** Opening stocks: bank loans to firms, and what households and owners hold in deposits, public debt
+   * and claims on other countries gained since 2026. In 2026 they hold the public debt. */
   bankLoans?: number;
   deposits?: number;
   /** General output per kWh of all electricity used. */

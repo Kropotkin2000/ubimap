@@ -26,7 +26,7 @@ export function settingsTarget(current: Topic, key: string): Topic {
 }
 
 export function changedSettings(s: Scenario, group: Topic) {
-  const switches = group === 'events' ? TOGGLE_KEYS.filter((k) => s.toggles[k]).length : Number(group === 'public' && s.framework === 'pk' && s.euroBacked);
+  const switches = group === 'events' ? TOGGLE_KEYS.filter((k) => s.toggles[k]).length : (group === 'public' && s.framework === 'pk' ? Number(s.euroBacked) + Number(s.worldGuarantee) : 0);
   return switches + sections[group].sliders.filter((k) => s.policy[k] !== LEVERS[k].initial).length +
     Number(group === 'finance' && s.rates.mode === 'historical') + Number(group === 'finance' && s.listingBasis !== 'investment');
 }
@@ -35,7 +35,7 @@ const hints: Record<Lever, string> = {
   owners: 'Nobody knows how much of the profit from machines their owners will spend. At 0% they spend as much as in 2026 and save the rest. At 100% they spend every extra dollar paid out to them.',
   passOn: 'When machines cut costs, competition can force prices down. At 0% owners keep the saving as profit. At 100% prices fall by the whole saving per person in the workforce. Pay for work no machine can do then buys more, and debts weigh more. People without work gain nothing from it, as they have no pay.',
   refuse: 'People get the UBI with or without a job, so they can turn down poor pay. At 100% a job must pay at least as much as the UBI. At 0% people take any pay that covers food. Nobody knows where people would draw the line.',
-  guarantee: 'The state makes sure everyone together gets at least this share of what the country earns before housing. It pays part of it anyway when output would go unsold. Owners are taxed for the rest, up to all they receive. It phases in once enough work is automated.',
+  guarantee: 'Without a worldwide guarantee, each state makes sure everyone together gets at least this share of what the country earns before housing. It pays part of it anyway when output would go unsold. Owners are taxed for the rest, up to all they receive. It phases in once enough work is automated.',
   payout: 'The available surplus excludes public services and interest. UBI rises only after rollout begins.',
   tax: 'Applies to machine income after replacement costs. Collection varies by country.',
   trigger: 'The share of work displaced before the first payment can begin.',
@@ -97,7 +97,8 @@ function rateControls() {
 }
 
 function euroControl() {
-  return `<div class="switches" id="euro-control"><label><span>Euro states can borrow whatever they need<small>The central bank stands behind their debt. Without it they keep to borrowing limits, pay UBI only from a surplus and rely on other countries to buy what they make.</small></span><input type="checkbox" name="euroBacked" /></label></div>`;
+  return `<div class="switches" id="euro-control"><label><span>Euro states can borrow whatever they need<small>The central bank stands behind their debt. Without it they keep to borrowing limits, pay UBI only from a surplus and rely on other countries to buy what they make.</small></span><input type="checkbox" name="euroBacked" /></label>
+    <label><span>Share the guaranteed UBI across the world<small>Owners in every country pay the same tax rate. Everyone gets at least the same UBI, in what it can buy. Countries that already pay more keep paying more. Off, each country guarantees a share of its own income. Has no effect while the guarantee below is 0%.</small></span><input type="checkbox" name="worldGuarantee" /></label></div>`;
 }
 
 /** Sliders whose rules the chosen model does not have. */
@@ -146,6 +147,7 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
     const changed = standard(getScenario().pace);
     changed.framework = getScenario().framework;
     changed.euroBacked = field('euroBacked').checked;
+    changed.worldGuarantee = field('worldGuarantee').checked;
     for (const key of TOGGLE_KEYS) changed.toggles[key] = field(key).checked;
     for (const key of LEVER_KEYS) changed.policy[key] = field(key).valueAsNumber;
     if (!changed.toggles.energyToCalories) changed.policy.diet = LEVERS.diet.initial;
@@ -195,6 +197,7 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
   function populate(s: Scenario) {
     for (const key of TOGGLE_KEYS) field(key).checked = s.toggles[key];
     field('euroBacked').checked = s.euroBacked;
+    field('worldGuarantee').checked = s.worldGuarantee;
     for (const key of LEVER_KEYS) field(key).valueAsNumber = s.policy[key];
     entry.value = s.listingBasis;
     episode.value = s.rates.mode === 'historical' ? String(s.rates.episode) : '';

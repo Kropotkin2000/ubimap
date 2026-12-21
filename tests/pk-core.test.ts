@@ -165,7 +165,7 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
         expect(near(r.budget.borrowed, -balance, 1e-9 * r.gni), where).toBe(true);
         expect(r.budget.repaid, where).toBe(0);
       }
-      if (last) expect(near(r.budget.debt * k.priceChange, last.budget.debt + last.budget.borrowed - last.budget.repaid, 1e-12), where).toBe(true);
+      if (last) expect(near(r.budget.debt * k.priceChange, last.budget.debt + last.budget.borrowed - last.pk!.drawn - last.budget.repaid, 1e-12), where).toBe(true);
     }
   });
 
@@ -173,13 +173,24 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
     for (const { result } of runs) for (const c of result.inputs) {
       const path = result.countries[c.iso3]!;
       expect(path[0]!.bankLoans).toBe(0);
-      expect(path[0]!.deposits).toBe(0);
+      expect(path[0]!.deposits).toBe(path[0]!.budget.debt);
       for (let t = 1; t < path.length; t++) {
         const last = path[t - 1]!, now = path[t]!;
         expect(now.bankLoans).toBe((last.bankLoans! + last.pk!.newLoans - last.pk!.repaid) / now.pk!.priceChange);
-        expect(now.deposits).toBe((last.deposits! + last.pk!.unspent) / now.pk!.priceChange);
+        const abroad = now.pk!.abroad;
+        expect(near(now.deposits!, (last.deposits! + last.pk!.unspent - abroad) / now.pk!.priceChange + abroad, 1e-12)).toBe(true);
         expect(now.pk!.priceLevel).toBe(last.pk!.priceLevel * now.pk!.priceChange);
       }
+    }
+  });
+
+  it('leaves no debt without an owner and no asset without a debtor', () => {
+    for (const { result } of runs) for (const { r, c, last } of solved(result)) {
+      const k = r.pk!, where = `${c.iso3} ${r.year}`, gross = r.deposits! + k.firmCash + k.stateCash;
+      expect(Math.abs(gross - r.bankLoans! - r.budget.debt - k.abroad), where).toBeLessThan(1e-9 * Math.max(gross, r.gni));
+      // Firms and the state spend the money they have before they borrow.
+      if (k.newLoans > 0) expect(near(k.firmCash + k.retained + k.newLoans, r.investment + k.repaid, 1e-12), where).toBe(true);
+      if (last) expect(near(k.abroad, last.pk!.abroad + last.currentAccount, 1e-9 * r.gni), where).toBe(true);
     }
   });
 
@@ -227,7 +238,7 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
     }
   });
 
-  it('never pays less than last year’s UBI or the cost of food, and lets the 2026 pay stand where that was lower', () => {
+  it('pays at least last year’s UBI as far as sales cover it, never less than food, and lets the 2026 pay stand where that was lower', () => {
     for (const { result } of runs) for (const { r, c, last } of solved(result)) {
       const k = r.pk!, open = result.countries[c.iso3]![0]!, where = `${c.iso3} ${r.year}`;
       if (!last) { expect(k.floor, where).toEqual({ office: 0, physical: 0 }); continue; }
@@ -236,7 +247,8 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
       const opening = { office: open.payThinking, physical: open.payPhysical };
       for (const role of ['office', 'physical'] as const) {
         expect(k.floor[role] >= ubi * (1 - 1e-12), where).toBe(true);
-        expect(paid[role] >= k.floor[role] * (1 - 1e-9), where).toBe(true);
+        expect(paid[role] >= k.least[role] * (1 - 1e-9), where).toBe(true);
+        if (k.afforded === 1) expect(paid[role] >= k.floor[role] * (1 - 1e-9), where).toBe(true);
         expect(k.floor[role] <= Math.max(ubi, opening[role]) * (1 + 1e-9), where).toBe(true);
       }
     }
@@ -271,6 +283,25 @@ describe.runIf(existsSync(file))("the 'pk' framework on the real dataset", () =>
         levied += k.levy;
       }
       expect(levied).toBeGreaterThan(0);
+    }
+  }, 240_000);
+
+  it('pays one worldwide guarantee by taxing owners everywhere at one rate, and nobody gets less than the rest', () => {
+    for (const ownersSpending of [0, 1]) for (const guaranteedUbi of [0.2, 0.4]) {
+      const { result, stopped } = run({ framework: 'pk', ownersSpending, guaranteedUbi, worldGuarantee: true, endYear: 2060 });
+      expect(stopped).toBeUndefined();
+      expect(result.issues.filter((x) => x.level === 'error')).toEqual([]);
+      result.years.forEach((year, t) => {
+        const rows = result.inputs.map((c) => result.countries[c.iso3]![t]!), sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + f(r), 0);
+        const gni = sum((r) => r.gni), rate = sum((r) => r.pk!.levy) / sum((r) => r.pk!.leviable);
+        expect(Math.abs(sum((r) => r.pk!.topUp) - sum((r) => r.pk!.levy)), String(year)).toBeLessThan(1e-6 * gni);
+        expect(Math.abs(sum((r) => r.transfers)), String(year)).toBeLessThan(1e-6 * gni);
+        const promised = rows[0]!.pk!.guarantee / rows[0]!.pop / rows[0]!.priceIndex, least = Math.min(...rows.map((r) => r.ubiPerPerson));
+        // Below what was promised only when owners everywhere have nothing left to take.
+        if (least < promised * (1 - 1e-5)) expect(rate, String(year)).toBeGreaterThan(1 - 1e-6);
+        for (const r of rows) if (r.pk!.topUp > 1e-5 * r.gni) expect(near(r.ubiPerPerson / least, 1, 1e-3), String(year)).toBe(true);
+      });
+      expect(result.inputs.some((c) => result.countries[c.iso3]!.some((r) => r.transfers > 0.1 * r.gdp))).toBe(true);
     }
   }, 240_000);
 
