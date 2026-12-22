@@ -171,7 +171,7 @@ function render() {
   $('#play').dataset.state = playback.state;
   const pk = scenario.framework === 'pk';
   $('#model').setAttribute('aria-checked', String(pk));
-  const n = Number(pk && scenario.euroBacked) + Number(pk && scenario.stateUbi !== 'fill') + Number(pk && !!scenario.guaranteedBy) + Number(pk && scenario.levyAtSource) + TOGGLE_KEYS.filter((k) => scenario.toggles[k]).length +
+  const n = Number(pk && scenario.euroBacked) + Number(pk && scenario.stateUbi !== 'none') + Number(pk && !!scenario.guaranteedBy) + Number(pk && scenario.levyAtSource) + TOGGLE_KEYS.filter((k) => scenario.toggles[k]).length +
     LEVER_KEYS.filter((k) => scenario.policy[k] !== LEVERS[k].initial).length + Number(scenario.rates.mode === 'historical') +
     Number(scenario.listingBasis !== 'investment');
   $('#option-count').textContent = String(n);

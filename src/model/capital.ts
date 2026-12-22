@@ -25,6 +25,9 @@ export interface BusinessAccount {
   rents: number;
   /** 'pk' only. Paid out beyond the usual share of profit because firms had no use for it. */
   returned?: number;
+  /** 'pk' only. What all shares are worth, and book value of plant shut for good because the firms in it failed. */
+  worth?: number;
+  scrapped?: number;
 }
 
 const empty = (): Values => ({ structures: 0, robots: 0, compute: 0, energy: 0, storage: 0, processing: 0, retrofit: 0, oil: 0, gas: 0, coal: 0 });

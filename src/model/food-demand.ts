@@ -83,13 +83,13 @@ export function foodAccount(
  * sector's price stay fixed for this scalar step. A budget shortfall
  * scales both contested expenditures in the same proportion. */
 export function clearFood(
-  bids: FoodBid[], consumption: number[], travel: number[], housing: number, capacity: number, supplyPower: number,
+  bids: FoodBid[], consumption: number[], travel: number[], housing: number | number[], capacity: number, supplyPower: number,
   synthetic: number, initial: number,
 ) {
-  const cap = 1 - housing - MIN_GENERAL_BUDGET_SHARE;
   function balance(price: number) {
     let desired = 0, slope = 0;
     for (let i = 0; i < bids.length; i++) {
+      const cap = 1 - (typeof housing === 'number' ? housing : housing[i]!) - MIN_GENERAL_BUDGET_SHARE;
       const bid = bids[i]!, expense = bid.variable * price;
       const base = bid.fixed + expense;
       const volume = bid.factor * base ** -foodFit.volume;

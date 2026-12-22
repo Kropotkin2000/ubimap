@@ -53,13 +53,33 @@ export function bargain(turnover: number, jobless: number, unfilled: number, pay
   return 1 + turnover * (unfilled / (1 + unfilled) * Math.max(0, worth / pay - 1) - jobless * Math.max(0, 1 - least / pay));
 }
 
-/** What firms can pay their banks out of what they earn, and what banks lend them on top. Loans that cannot be served
- * are lost. Banks lend as long as what firms earn covers interest and repayment on all they owe. */
-export function firmCredit(cash: number, loans: number, rate: number, repay: number) {
+/** What borrowers can pay their banks out of what they earn, and what banks lend them on top. Loans that cannot be served
+ * are lost. Banks lend as long as what they expect borrowers to earn, less a margin of safety, covers interest and
+ * repayment on all they owe. */
+export function firmCredit(cash: number, loans: number, rate: number, repay: number, expected = cash, safety = 0) {
   const due = (rate + repay) * loans, able = due > 0 ? Math.min(1, Math.max(0, cash) / due) : 1;
   const lost = (1 - able) * loans, repaid = able * repay * loans;
-  return { interest: able * rate * loans, repaid, lost,
-    room: Math.max(0, Math.max(0, cash) / (rate + repay) - (loans - repaid - lost)) };
+  return { able, interest: able * rate * loans, repaid, lost,
+    room: Math.max(0, Math.max(0, expected) * (1 - safety) / (rate + repay) - (loans - repaid - lost)) };
+}
+
+/** What shares are worth. Holders want more from shares than from money the larger the part of their wealth that is in them.
+ * The price is where the profit they expect gives them that: profit / worth = rate change + wanted × (worth / money) / opening ratio. */
+export function shareValue(profit: number, money: number, rateChange: number, wanted: number, ratio: number) {
+  const a = wanted / (ratio * money);
+  return (Math.sqrt(rateChange * rateChange + 4 * a * Math.max(0, profit)) - rateChange) / (2 * a);
+}
+
+/** Money and debts when a country's prices change, in goods. What is owed at home is fixed in its own money. Claims on other
+ * countries and debts to them are not, so their price does not move them: people and the state hold such claims in
+ * proportion to their money, and firms and the state owe such debts in proportion to all they owe. */
+export function revalue(x: { deposits: number; stateCash: number; bankFunds: number; loans: number; debt: number; household: number }, abroad: number, change: number) {
+  const held = Math.max(0, x.deposits) + x.stateCash, owed = x.loans + x.debt;
+  const claim = held > 0 ? Math.min(1, Math.max(0, abroad) / held) : 0, foreign = owed > 0 ? Math.min(1, Math.max(0, -abroad) / owed) : 0;
+  const at = (v: number, share: number) => v * ((1 - share) / change + share);
+  const loans = at(x.loans, foreign), debt = at(x.debt, foreign), household = x.household / change, bankFunds = x.bankFunds / change, stateCash = at(x.stateCash, claim);
+  // Every asset stays someone's debt.
+  return { loans, debt, household, bankFunds, stateCash, deposits: loans + debt + household + abroad - bankFunds - stateCash };
 }
 
 /** Where a falling function crosses zero between 0, where it is above, and 1, where it is below. */
@@ -156,6 +176,37 @@ export interface PkAccount {
   satisfied: boolean;
   /** Demand for the country's general output: sales plus what could not be filled. */
   demand: number;
+  /** What people owe their banks, what they borrowed this year to go on living as before, what they paid back and what was lost. */
+  householdDebt: number;
+  householdNew: number;
+  householdRepaid: number;
+  householdLost: number;
+  householdInterest: number;
+  /** Banks' own funds, and interest they kept to build them up. */
+  bankFunds: number;
+  bankKept: number;
+  /** Share of firms' expected earnings banks do not lend against, those earnings, and the share of what was due that firms could pay. */
+  safety: number;
+  expectedCash: number;
+  able: number;
+  /** Share of buildings shut for good because the firms in them failed and the rest can make all that sells. */
+  closed: number;
+  /** What all shares in the country's firms are worth. */
+  worth: number;
+  /** What foreigners would still lend in all, and what they lost on (below zero) or had written off (above) this year:
+   * all claims, those on new financing contracts, those gained since 2026, and the parts owed by the state and by firms. */
+  foreignRoom: number;
+  written: number;
+  claimsWritten: number;
+  forgiven: number;
+  forgivenState: number;
+  forgivenFirms: number;
+  /** What buyers everywhere ordered from the country, before any of it went elsewhere for lack of capacity, and the
+   * share of its own general purchases that came from abroad. */
+  ordered: number;
+  imports: number;
+  /** What its currency is worth against the others (2026 = 1). It stands as far below par as imports have to fall to fit what foreigners lend. */
+  exchange: number;
   /** Growth of demand firms expected when they ordered: the mean of recent years. */
   expectedGrowth: number;
   /** New power still needed for the loads expected, after what exists and is on order, and what

@@ -81,14 +81,14 @@ export function readScenario(q: URLSearchParams): Scenario {
   }
   if (listingBasis === 'steady') policy.entrants = defaultShare(listingBasis);
   const rates = ratePlan(Number(q.get('rates')), Number(q.get('shock') ?? 2031));
-  return { framework: q.get('model') === 'pk' ? 'pk' : 'original', euroBacked: q.get('euro') === 'backed', stateUbi: q.get('state') === 'fixed' ? 'fixed' : q.get('state') === 'none' ? 'none' : 'fill', guaranteedBy: /^[A-Z]{3}$/.test(q.get('by') ?? '') ? q.get('by')! : '', levyAtSource: q.get('levy') === 'source', rates, listingBasis, pace: pace === 'slow' || pace === 'fast' ? pace : 'base', toggles, policy };
+  return { framework: q.get('model') === 'pk' ? 'pk' : 'original', euroBacked: q.get('euro') === 'backed', stateUbi: q.get('state') === 'fixed' ? 'fixed' : q.get('state') === 'fill' ? 'fill' : 'none', guaranteedBy: /^[A-Z]{3}$/.test(q.get('by') ?? '') ? q.get('by')! : '', levyAtSource: q.get('levy') === 'source', rates, listingBasis, pace: pace === 'slow' || pace === 'fast' ? pace : 'base', toggles, policy };
 }
 
 export function scenarioKey(s: Scenario): string {
   const q = new URLSearchParams({ p: s.pace });
   if (s.framework === 'pk') q.set('model', 'pk');
   if (s.euroBacked) q.set('euro', 'backed');
-  if (s.stateUbi !== 'fill') q.set('state', s.stateUbi);
+  if (s.stateUbi !== 'none') q.set('state', s.stateUbi);
   if (s.guaranteedBy) q.set('by', s.guaranteedBy);
   if (s.levyAtSource) q.set('levy', 'source');
   const enabled = TOGGLE_KEYS.filter((k) => s.toggles[k]);

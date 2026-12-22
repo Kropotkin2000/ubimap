@@ -51,7 +51,7 @@ export function checkMarkets(
     if (!(a.operating > 0) || a.pending < -1e-5 || a.depreciation < -1e-6 || (!t && !(a.earnings > 0)) ||
         !close(a.earnings, a.gross - a.taxes - a.depreciation) || !close(a.cashFlow, a.gross - a.taxes - a.investment) ||
         (before && !close(a.operating + a.pending, before.issuer.operating + before.issuer.pending +
-          before.issuer.investment - before.issuer.depreciation))) {
+          before.issuer.investment - before.issuer.depreciation - (before.issuer.scrapped ?? 0)))) {
       error('issuer-book', year, 'parent-company capital, cash flows or earnings do not reconcile', iso);
     }
     if (!Object.values(b).every(Number.isFinite) || b.operating <= 0 || b.pending < -1e-5 || b.depreciation < 0 ||
@@ -79,7 +79,7 @@ export function checkMarkets(
       continue;
     }
     const book = before.business, old = before.stock;
-    if (!close(b.operating + b.pending, book.operating + book.pending + book.investment - book.depreciation)) {
+    if (!close(b.operating + b.pending, book.operating + book.pending + book.investment - book.depreciation - (book.scrapped ?? 0))) {
       error('capital-book', year, 'capital invoices do not match depreciated assets and unfinished projects', iso);
     }
     const outstanding = old.shares * (1 + x.listings);
@@ -92,9 +92,10 @@ export function checkMarkets(
     }
     const basis = x.basis;
     if (paidOut) {
-      // 'pk': a share's value times 2026 profit is its 2026 value times this year's profit. It pays at least the 2026 share of it.
+      // 'pk': a share's value follows what holders of money and shares give for all shares. It pays at least the 2026 share of profit.
       const first = history[0]!.stock, profit = Math.max(0, x.earningsPerShare);
-      if (basis.method !== 'reference' || !close(x.price * first.earningsPerShare, first.price * profit) || x.issuance !== 0 ||
+      const dollar = result.countries.USA?.[t]?.priceIndex ?? 1;
+      if (basis.method !== 'reference' || !close(x.price * history[0]!.issuer.worth! * dollar, first.price * row.issuer.worth!) || x.issuance !== 0 ||
           x.dividend < first.dividend / first.earningsPerShare * profit * (1 - 1e-8)) {
         error('stock-basis', year, 'share value does not follow profit, or profit is not paid out', iso);
       }

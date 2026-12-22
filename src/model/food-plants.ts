@@ -33,7 +33,7 @@ export interface FoodOutlook {
   bids: FoodBid[];
   income: number[];
   travel: number[];
-  shelter: number;
+  shelter: number | number[];
   harvest: number;
   elasticity: number;
   committed: number;
@@ -44,9 +44,9 @@ export interface FoodOutlook {
  * and farm output. At zero this is finite because consumption saturates. */
 function residual(market: FoodOutlook, price: number) {
   const { bids, income, travel, shelter, harvest, elasticity } = market;
-  const cap = 1 - MIN_GENERAL_BUDGET_SHARE - shelter;
   let demand = 0;
   for (let i = 0; i < bids.length; i++) {
+    const cap = 1 - MIN_GENERAL_BUDGET_SHARE - (typeof shelter === 'number' ? shelter : shelter[i]!);
     const q = foodQuantity(bids[i]!, price);
     const joint = price * q / income[i]! + travel[i]!;
     demand += joint <= cap ? q : q * cap / joint;

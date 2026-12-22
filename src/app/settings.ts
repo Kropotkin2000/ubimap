@@ -28,7 +28,7 @@ export function settingsTarget(current: Topic, key: string): Topic {
 }
 
 export function changedSettings(s: Scenario, group: Topic) {
-  const switches = group === 'events' ? TOGGLE_KEYS.filter((k) => s.toggles[k]).length : (group === 'public' && s.framework === 'pk' ? Number(s.euroBacked) + Number(s.stateUbi !== 'fill') + Number(!!s.guaranteedBy) + Number(s.levyAtSource) : 0);
+  const switches = group === 'events' ? TOGGLE_KEYS.filter((k) => s.toggles[k]).length : (group === 'public' && s.framework === 'pk' ? Number(s.euroBacked) + Number(s.stateUbi !== 'none') + Number(!!s.guaranteedBy) + Number(s.levyAtSource) : 0);
   return switches + sections[group].sliders.filter((k) => s.policy[k] !== LEVERS[k].initial).length +
     Number(group === 'finance' && s.rates.mode === 'historical') + Number(group === 'finance' && s.listingBasis !== 'investment');
 }
@@ -109,9 +109,9 @@ function euroControl() {
 function stateControl() {
   return `<div class="credit-control" id="state-control">
     <label for="s-state">What UBI do states pay with new money?</label>
-    <select id="s-state" name="state"><option value="fill">Enough to sell all that can be made</option>
-    <option value="fixed">A fixed amount</option><option value="none">None</option></select>
-    <small>Only states that issue their own money can do this. With a fixed amount or none, sales can fall short of what could be made. Firms then lay people off and order less, and there can be a depression.</small></div>`;
+    <select id="s-state" name="state"><option value="none">None</option>
+    <option value="fixed">A fixed amount</option><option value="fill">Enough to sell all that can be made</option></select>
+    <small>Only states that issue their own money can do this. With none or a fixed amount, sales in a country can fall short of what it could make. Its firms then lay people off and order less, and there can be a depression.</small></div>`;
 }
 
 function levyControls() {
@@ -195,7 +195,7 @@ export function setupSettings(getScenario: () => Scenario, onApply: (s: Scenario
     $('#hint-offers').textContent = pk ? 'Firms expect sales to grow as they have on average over these years, and order buildings and machines for that.' : hints.offers;
     $('#hint-payout').textContent = pk ? 'Only for states without their own money. What the others pay is set above.' : hints.payout;
     field('flows').min = pk ? '30' : String(LEVERS.flows.min);
-    $('#hint-flows').textContent = pk ? 'How much foreigners lend a country each year for what it buys beyond its own earnings. At 100% it is what the original model estimates. A country that wants more sees its currency fall and its prices rise.' : hints.flows;
+    $('#hint-flows').textContent = pk ? 'How much foreigners lend a country each year for what it buys beyond its own earnings. At 100% it is what the original model estimates. They never lend more in total than its exports can pay for. A country that wants more sees its currency fall, and its money buys less.' : hints.flows;
     field('entrants').parentElement!.hidden = pk || s.listingBasis === 'steady';
     $('#steady-help').hidden = s.listingBasis !== 'steady';
     $('label[for="s-entrants"]').textContent = records ? 'New record profit earned by private firms' : LEVERS.entrants.title;

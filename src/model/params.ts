@@ -56,6 +56,15 @@ export interface Params {
   /** Yearly private spending per person at which people have enough and save the rest, over that of the
    * US in 2026 ('pk' only). Keynes guessed four to eight times his own time's. A declared unknown. */
   enough: number;
+  /** Banks' own funds as a share of what they have lent to firms and people ('pk' only). It is the least that the
+   * Basel rules ask. Losses use these funds up, and banks lend no more than what is left allows. */
+  bankCapital: number;
+  /** Extra growth of output per task for each point of growth in sales ('pk' only): new plant is better plant, and
+   * large runs teach. Kaldor's 1966 estimate for industry in twelve countries. */
+  productivityFromSales: number;
+  /** How strongly buyers turn to the supplier whose price has fallen against others' ('pk' only). Measured across 60
+   * economies, 1980-2014, for exports 0.32 and imports 0.30 over the long run (Leigh et al. 2017, IMF WP/17/58). */
+  tradeElasticity: number;
   /** Share of owners who would leave to escape a tax that took everything ('pk' only). Fewer leave when it
    * takes less: each goes once the tax saved is more than leaving costs them, and those costs are spread evenly. A declared unknown. */
   ownersMobile: number;
@@ -338,9 +347,12 @@ const BASE: Params = {
   payAgainstUbi: 1,
   guaranteedUbi: 0,
   guaranteedBy: '',
-  stateUbi: 'fill',
+  stateUbi: 'none',
   stateUbiShare: 0.3,
   enough: 8,
+  bankCapital: 0.08,
+  productivityFromSales: 0.48,
+  tradeElasticity: 0.31,
   ownersMobile: 0,
   levyAtSource: false,
   euroBacked: false,
